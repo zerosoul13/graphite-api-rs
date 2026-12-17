@@ -3,17 +3,32 @@
 Rust port of the `graphite-api` query/render surface backed by ClickHouse, for
 the Brownfield Graphite golden-signal slice (BRO-4).
 
-**Status: partial drop-in slice — not a full drop-in replacement.** The
-implemented query/render/tag surface passes every conformance signal applicable
+**Status: Partial slice — Tested (proof pending); not a proven drop-in replacement.**
+The implemented query/render/tag surface passes every conformance signal applicable
 to its claimed capabilities under the approved drop-in contract v0.1.0
-(`graphite-rs-stack/docs/contract/drop-in.md`), and the core grid, starter
-function, legacy `movingAverage`, and tag contract behaviors are model-checked
-in Lean 4. Signals still skipped in a full stack run are owned by other
-components: `pickle-ingest` (ingest port) and `config-valid`/`config-invalid`
-(go-carbon config check). Items that are not proven or not implemented are
-listed explicitly in [Compatibility matrix](#compatibility-matrix),
+(`graphite-rs-stack/docs/contract/drop-in.md`). The core grid, starter function,
+legacy `movingAverage`, and tag contract behaviors are model-checked in Lean 4, but
+**implementation refinement — that this Rust code refines the Lean model — is not
+proved**, so no surface is **Proven drop-in**. Signals still skipped in a full stack
+run are owned by other components: `pickle-ingest` (ingest port) and
+`config-valid`/`config-invalid` (go-carbon config check). Items that are not proven or
+not implemented are listed explicitly in [Compatibility matrix](#compatibility-matrix),
 [`docs/lean-proofs.md`](docs/lean-proofs.md), and
 [`docs/oracle-behaviour.md`](docs/oracle-behaviour.md).
+
+### Proof status vocabulary
+
+Shared across the Brownfield component READMEs (README Proof Wall, BRO-10):
+
+| Status | Meaning |
+| --- | --- |
+| **Proven drop-in** | Pinned-oracle parity/conformance evidence **and** a Lean 4 implementation-refinement proof linking the Rust code to the contract model. |
+| **Tested (proof pending)** | Behaviour is checked by Rust tests, live verification, and/or a recorded golden-signal conformance pass; the Lean implementation-refinement proof is not yet written. Model-level theorems, where cited, cover the Lean model only. |
+| **Partial** | Some cases are model-checked or tested, with named gaps or limits in the row. |
+| **Gap** | Required or claimed behaviour is missing or not verified. |
+| **Out of scope** | Explicitly excluded from the drop-in claim or owned by another component. |
+
+No row in this repository is currently **Proven drop-in**.
 
 ## What it implements
 
@@ -186,7 +201,7 @@ claim those capabilities yet. The legacy `graphite-api` profile run
 (`GRAPHITE_API_PROFILE=graphite-api`) passed the `function-moving-average`
 signal's pinned override.
 
-### Lean 4 compatibility proofs
+### Lean 4 compatibility proofs (model level; implementation refinement not proved)
 
 ```bash
 cd proofs/lean
@@ -195,7 +210,9 @@ lake build
 
 Requires the Lean toolchain pinned by `proofs/lean/lean-toolchain`
 (`leanprover/lean4:v4.37.1`). See [`docs/lean-proofs.md`](docs/lean-proofs.md)
-for theorem coverage and the exact list of unproven surfaces.
+for theorem coverage and the exact list of unproven surfaces. These proofs establish
+properties of the Lean model and contract examples only; they do **not** prove that the
+Rust implementation refines the model. That implementation-refinement proof is pending.
 
 ### CI
 
@@ -217,40 +234,38 @@ fixtures).
 
 ## Compatibility matrix
 
-Legend: **Proven** = Linux model theorem checked by `lake build`; **Tested** =
-covered by Rust unit/integration tests, live ClickHouse verification, and/or a
-recorded golden-signal conformance pass; **Partial** = some cases
-proven/tested but with named gaps; **Unproven** = not verified in this
-environment.
+Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
+but never satisfy **Proven drop-in** without an implementation-refinement proof; none
+exists yet, so every row is **Tested (proof pending)**, **Partial**, or **Out of scope**.
 
 | Surface | Behavior | Evidence | Status |
 | --- | --- | --- | --- |
-| Render grid (`DROP-API-02`) | `(from, until]` membership, first-sample start, trailing null padding, empty window → no series | `Grid.lean` (`from_excluded`, `until_included`, `grid_head`, `grid_last_mem`, `renderValuesOf_get`); unit tests; conformance (`plaintext-gauge`, `function-*`); live run | Proven (model) + tested |
-| JSON response shape (`DROP-API-01`, `DROP-API-03`) | `target`, `datapoints` as `[value, timestamp]`, strictly increasing timestamps | `Grid.lean` (`grid_strictMono`, `renderValuesOf_length`); integration tests; conformance | Proven (ordering) + tested |
-| `sumSeries` / `averageSeries` / `maxSeries` (`DROP-FN-01`) | Missing operands ignored; aligned combine values | `Functions.lean` (`sumAt_*`, `averageAt_*`, `maxAt_*`, `combine_contract_example`); golden fixture; conformance `function-combine` | Proven + tested |
-| `minSeries` | Missing operands ignored | `Functions.lean` (`minAt_*`); golden fixture; live run | Tested (model rules proven for missing operands) |
-| `diffSeries` (`DROP-FN-01`) | Both present → `a-b`; first missing + second present → second unchanged | `Functions.lean` (`diffAt_pinned_edge`, `combine_contract_example`); conformance `function-combine` | Proven + tested |
-| `scale`, `offset` (`DROP-FN-02`) | Nulls preserved, present values transformed, canonical names | `Functions.lean` (`scale_*`, `offset_*`); golden fixture; conformance `function-transforms` | Proven + tested |
-| `aliasByNode`, `alias` (`DROP-FN-02`) | Node selection / replacement names | `Functions.lean` (`alias_by_node_contract_example`, `alias_contract_example`); conformance `function-transforms` | Tested + concrete model check |
-| `keepLastValue`, `transformNull` (`DROP-FN-03`) | Carry forward / replace missing, leading nulls preserved | `Functions.lean` (general `keepLastGo_*`, `transformNull_*`); conformance `function-gaps` | Proven + tested |
-| `derivative` | First-order difference | `Functions.lean` (`derivative_contract_example`); golden fixture | Tested + concrete model check |
-| `nonNegativeDerivative` (`DROP-FN-04`) | First null, increase delta, reset null | `Functions.lean` (`nonNeg_*`); golden fixture; conformance `function-counter` | Proven + tested |
-| `divideSeries` | Dividend list ÷ one divisor series | Golden fixture; live run | Tested only |
-| `movingAverage` (`DROP-FN-06`, graphite-web) | Trailing window including current step; xFilesFactor | `Functions.lean` (`moving_average_first_point`, `moving_average_contract_example`); golden fixture; conformance `function-moving-average` | Proven (contract example) + tested |
-| `movingAverage` (legacy `graphite-api` override) | First null and one-step lag via `GRAPHITE_API_PROFILE=graphite-api` | `Functions.lean` (`moving_average_legacy_contract_example`, `moving_average_profile_divergence`); conformance legacy-profile run | Proven (contract example) + tested |
-| `summarize` (`DROP-FN-05`) | Epoch-aligned buckets, non-empty emission, exact spaced name | `Functions.lean` (`summarize_contract_example`, name theorem); conformance `function-summarize` | Proven (contract example) + tested |
-| Tags / `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Canonical sorted names, last duplicate wins, invalid segment rejected, `tags` includes `name`, direct canonical query | `Tags.lean` (concrete contract examples + general `Nat` insertion-sort proof); integration tests; conformance `tags-normalization` | Partial: contract examples proven; general String last-write-wins theorem not formalized (tested) |
-| Future clipping (`DROP-TIME-03`) | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance `future-clipped` (with ingest rejection + API clamp) | Tested (not Lean-modeled in this repo) |
-| `maxDataPoints` | Step consolidation aligned to default step | Unit + live verification (`maxDataPoints=5`) | Tested only (excluded from contract, no Lean model) |
-| Msgpack / CSV formats | Field names and CSV escaping | Integration tests; live msgpack find | Tested only (excluded from contract) |
-| Graphite `/metrics` discovery | `query` required (`400` without), JSON/msgpack find, `/metrics/expand`, `/version` | Unit/integration tests; live verification | Tested only (outside drop-in contract) |
-| Prometheus listener | Contract names/labels/buckets, dedicated `PROMETHEUS_ADDR`, initialized functions/routes, unknown → `other` | `metrics.rs` unit tests; integration test; live verification; stack `metric_smoke.py` compatible | Tested only (explicitly excluded from drop-in contract) |
-| ClickHouse parameterization | `param_mN` placeholders, identifier validation, `FINAL`, bounds | Integration test asserts SQL/params; unit tests on parsers/config | Tested only (no Lean model of SQL) |
-| Config compatibility | Env contract matches demo stack; invalid values fail fast; `GRAPHITE_API_CONFIG` rejected clearly; profile switch | Config unit tests | Partial: legacy YAML/Python config shapes not supported |
-| Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Plaintext/pickle ingest, retention, raw ClickHouse rows | Owned by ingest/go-carbon port; conformance passes against the stack's interim ingest with `RETENTION_SECONDS=86400` | Out of scope for this API / other components |
-| Config check signals (`DROP-CFG-*`) | go-carbon reference config accept / invalid reject | Owned by go-carbon port; skipped by the API target | Out of scope for this API / other components |
-| graphite-web remote storage | Leading-null grid alignment for graphite-web `RemoteReader` fetch (`local=1`/`noCache=1`) so locally evaluated functions match golden outputs | Unit test; local graphite-web 1.2.1-pre2 + `scripts/verify.py` check: `12/12` golden targets match end to end | Tested (outside drop-in contract) |
-| Stack Compose / Grafana e2e | Full containerized graphite-web + Grafana dashboard path | Local native graphite-web verified (`12/12` golden targets); full Compose + Grafana not executable here (no Podman/Docker runtime); wired in `graphite-rs-stack` CI | **Partial**: local graphite-web path tested; containerized Grafana path **unproven here** |
+| Render grid (`DROP-API-02`) | `(from, until]` membership, first-sample start, trailing null padding, empty window → no series | `Grid.lean` (`from_excluded`, `until_included`, `grid_head`, `grid_last_mem`, `renderValuesOf_get`); unit tests; conformance (`plaintext-gauge`, `function-*`); live run | **Tested (proof pending)** — model-level grid theorems only; implementation refinement pending |
+| JSON response shape (`DROP-API-01`, `DROP-API-03`) | `target`, `datapoints` as `[value, timestamp]`, strictly increasing timestamps | `Grid.lean` (`grid_strictMono`, `renderValuesOf_length`); integration tests; conformance | **Tested (proof pending)** — model-level ordering theorem only; implementation refinement pending |
+| `sumSeries` / `averageSeries` / `maxSeries` (`DROP-FN-01`) | Missing operands ignored; aligned combine values | `Functions.lean` (`sumAt_*`, `averageAt_*`, `maxAt_*`, `combine_contract_example`); golden fixture; conformance `function-combine` | **Tested (proof pending)** — model rules and contract example only; implementation refinement pending |
+| `minSeries` | Missing operands ignored | `Functions.lean` (`minAt_*`); golden fixture; live run | **Tested (proof pending)** — model rules for missing operands only; implementation refinement pending |
+| `diffSeries` (`DROP-FN-01`) | Both present → `a-b`; first missing + second present → second unchanged | `Functions.lean` (`diffAt_pinned_edge`, `combine_contract_example`); conformance `function-combine` | **Tested (proof pending)** — model rules and pinned edge only; implementation refinement pending |
+| `scale`, `offset` (`DROP-FN-02`) | Nulls preserved, present values transformed, canonical names | `Functions.lean` (`scale_*`, `offset_*`); golden fixture; conformance `function-transforms` | **Tested (proof pending)** — model rules only; implementation refinement pending |
+| `aliasByNode`, `alias` (`DROP-FN-02`) | Node selection / replacement names | `Functions.lean` (`alias_by_node_contract_example`, `alias_contract_example`); conformance `function-transforms` | **Partial** — concrete model examples only; no general theorem; implementation refinement pending |
+| `keepLastValue`, `transformNull` (`DROP-FN-03`) | Carry forward / replace missing, leading nulls preserved | `Functions.lean` (general `keepLastGo_*`, `transformNull_*`); conformance `function-gaps` | **Tested (proof pending)** — model rules only; implementation refinement pending |
+| `derivative` | First-order difference | `Functions.lean` (`derivative_contract_example`); golden fixture | **Partial** — concrete model example only; implementation refinement pending |
+| `nonNegativeDerivative` (`DROP-FN-04`) | First null, increase delta, reset null | `Functions.lean` (`nonNeg_*`); golden fixture; conformance `function-counter` | **Tested (proof pending)** — model rules only; implementation refinement pending |
+| `divideSeries` | Dividend list ÷ one divisor series | Golden fixture; live run | **Tested (proof pending)** — no Lean model yet |
+| `movingAverage` (`DROP-FN-06`, graphite-web) | Trailing window including current step; xFilesFactor | `Functions.lean` (`moving_average_first_point`, `moving_average_contract_example`); golden fixture; conformance `function-moving-average` | **Partial** — first-point rule and contract example only; general xFilesFactor behavior unproven; implementation refinement pending |
+| `movingAverage` (legacy `graphite-api` override) | First null and one-step lag via `GRAPHITE_API_PROFILE=graphite-api` | `Functions.lean` (`moving_average_legacy_contract_example`, `moving_average_profile_divergence`); conformance legacy-profile run | **Partial** — contract example only; implementation refinement pending |
+| `summarize` (`DROP-FN-05`) | Epoch-aligned buckets, non-empty emission, exact spaced name | `Functions.lean` (`summarize_contract_example`, name theorem); conformance `function-summarize` | **Partial** — contract examples only; implementation refinement pending |
+| Tags / `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Canonical sorted names, last duplicate wins, invalid segment rejected, `tags` includes `name`, direct canonical query | `Tags.lean` (concrete contract examples + general `Nat` insertion-sort proof); integration tests; conformance `tags-normalization` | **Partial** — contract examples checked; general String last-write-wins theorem not formalized; implementation refinement pending |
+| Future clipping (`DROP-TIME-03`) | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance `future-clipped` (with ingest rejection + API clamp) | **Tested (proof pending)** — not Lean-modeled in this repo; implementation refinement pending |
+| `maxDataPoints` | Step consolidation aligned to default step | Unit + live verification (`maxDataPoints=5`) | **Out of scope** — excluded from drop-in contract; tested only; no Lean model |
+| Msgpack / CSV formats | Field names and CSV escaping | Integration tests; live msgpack find | **Out of scope** — outside drop-in contract; tested only |
+| Graphite `/metrics` discovery | `query` required (`400` without), JSON/msgpack find, `/metrics/expand`, `/version` | Unit/integration tests; live verification | **Out of scope** — outside drop-in contract; tested only |
+| Prometheus listener | Contract names/labels/buckets, dedicated `PROMETHEUS_ADDR`, initialized functions/routes, unknown → `other` | `metrics.rs` unit tests; integration test; live verification; stack `metric_smoke.py` compatible | **Out of scope** — explicitly excluded from drop-in contract; tested only |
+| ClickHouse parameterization | `param_mN` placeholders, identifier validation, `FINAL`, bounds | Integration test asserts SQL/params; unit tests on parsers/config | **Tested (proof pending)** — no Lean model of SQL; implementation refinement pending |
+| Config compatibility | Env contract matches demo stack; invalid values fail fast; `GRAPHITE_API_CONFIG` rejected clearly; profile switch | Config unit tests | **Partial** — legacy YAML/Python config shapes not supported; no Lean model |
+| Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Plaintext/pickle ingest, retention, raw ClickHouse rows | Owned by ingest/go-carbon port; conformance passes against the stack's interim ingest with `RETENTION_SECONDS=86400` | **Out of scope** for this API — owned by other components |
+| Config check signals (`DROP-CFG-*`) | go-carbon reference config accept / invalid reject | Owned by go-carbon port; skipped by the API target | **Out of scope** for this API — owned by other components |
+| graphite-web remote storage | Leading-null grid alignment for graphite-web `RemoteReader` fetch (`local=1`/`noCache=1`) so locally evaluated functions match golden outputs | Unit test; local graphite-web 1.2.1-pre2 + `scripts/verify.py` check: `12/12` golden targets match end to end | **Out of scope** — outside drop-in contract; tested locally |
+| Stack Compose / Grafana e2e | Full containerized graphite-web + Grafana dashboard path | Local native graphite-web verified (`12/12` golden targets); full Compose + Grafana not executable here (no Podman/Docker runtime); wired in `graphite-rs-stack` CI | **Partial** — local graphite-web path tested; containerized Grafana path unproven here |
 
 ## Known gaps and deviations
 

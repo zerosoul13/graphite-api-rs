@@ -7,6 +7,11 @@ Status on 2026-12-17: `lake build` succeeds for
 `GraphiteApiProofs.Grid`, `GraphiteApiProofs.Functions`, and
 `GraphiteApiProofs.Tags` (11 jobs, no `sorry`).
 
+**Proof level: model only.** These proofs are properties of the Lean model and
+contract examples. **Implementation refinement — that the Rust code refines these
+models — is not proved.** No surface in this repository is **Proven drop-in**;
+tested surfaces are **Tested (proof pending)** or **Partial** (BRO-14, 2026-12-17).
+
 This repository's proofs model the clauses of the approved drop-in contract
 v0.1.0 (`graphite-rs-stack/docs/contract/drop-in.md`) that the Graphite API
 port owns. The stack repository also carries the independent contract model in
