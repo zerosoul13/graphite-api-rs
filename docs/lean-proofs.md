@@ -11,6 +11,12 @@ Status on 2026-12-17: `lake build` succeeds for
 contract examples. **Implementation refinement — that the Rust code refines these
 models — is not proved.** No surface in this repository is **Proven drop-in**;
 tested surfaces are **Tested (proof pending)** or **Partial** (BRO-14, 2026-12-17).
+Per-clause proof status is in [`docs/proof-status.md`](proof-status.md); the
+stack-wide definition of implementation refinement, model-to-code plan, cost and
+decision are in
+[graphite-rs-stack ADR 0002](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/adr/0002-lean-implementation-refinement-proof-bar.md)
+and the
+[Lean implementation-refinement plan](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/plan/lean-implementation-refinement.md).
 
 This repository's proofs model the clauses of the approved drop-in contract
 v0.1.0 (`graphite-rs-stack/docs/contract/drop-in.md`) that the Graphite API
