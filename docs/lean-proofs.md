@@ -1,0 +1,83 @@
+# Lean 4 compatibility proofs
+
+Project: [`proofs/lean/`](../proofs/lean) — builds with `lake build`
+(toolchain `leanprover/lean4:v4.37.1`, no external dependencies).
+
+Status on 2026-12-17: `lake build` succeeds for
+`GraphiteApiProofs.Grid`, `GraphiteApiProofs.Functions`, and
+`GraphiteApiProofs.Tags`.
+
+## What is proven
+
+Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
+
+### `GraphiteApiProofs/Grid.lean`
+
+| Theorem | Contract clause | Meaning |
+| --- | --- | --- |
+| `from_excluded`, `point_at_or_before_from_excluded` | `DROP-API-02` | A sample at the lower bound (or earlier) is outside `(from, until]`. |
+| `until_included` | `DROP-API-02` | The upper bound is included when `from < until`. |
+| `point_after_until_excluded` | `DROP-API-02` | Samples after `until` are excluded. |
+| `grid_head` | `DROP-API-02` | The emitted grid starts at the first in-window sample; leading steps are omitted. |
+| `grid_last_mem`, `grid_mem_upper` | `DROP-API-02` | The grid continues through `until`. |
+| `grid_length`, `grid_get` | `DROP-API-02` | Grid timestamps are exactly `first + k*step` for `0 ≤ k ≤ m`. |
+| `grid_strictMono` | `DROP-API-01` | JSON `datapoints` timestamps are strictly increasing for `step > 0`. |
+| `renderValuesOf_get` | `DROP-API-02` | Missing steps are emitted as `none` (`null`); present steps emit the stored value. |
+
+### `GraphiteApiProofs/Functions.lean`
+
+| Theorem | Contract clause | Meaning |
+| --- | --- | --- |
+| `sumAt_*`, `averageAt_*`, `maxAt_*`, `minAt_*` | `DROP-FN-01` | Combine functions ignore a missing operand; both-present formulas. |
+| `combine_contract_example` | `DROP-FN-01` | Full contract combine table (`sumSeries`, `averageSeries`, `maxSeries`, `diffSeries`) including the pinned `diffSeries` edge case (24 at offset 0). |
+| `diffAt_both`, `diffAt_pinned_edge` | `DROP-FN-01` | `a - b` when both present; present operand returned unchanged when the first is missing. |
+| `scaleAt_*`, `offsetAt_*`, `scale_contract_example`, `offset_contract_example`, `scale_name_contract_example` | `DROP-FN-02` | Transforms preserve nulls, transform present values, and produce the canonical name. |
+| `alias_by_node_contract_example`, `alias_contract_example` | `DROP-FN-02` | `aliasByNode` output names (`gold`, `function`) and `alias` replacement. |
+| `keepLastGo_present`, `keepLastGo_missing`, `keepLastGo_leading_none`, `keep_last_value_contract_example` | `DROP-FN-03` | Carry-forward semantics; leading nulls stay null; contract gap example. |
+| `transformNull_present`, `transformNull_missing`, `transform_null_contract_example` | `DROP-FN-03` | Present values unchanged, nulls replaced. |
+| `derivative_contract_example` | — | First-order derivative of the golden counter. |
+| `nonNeg_first_is_none`, `nonNeg_increase`, `nonNeg_reset`, `non_negative_derivative_contract_example` | `DROP-VAL-01`, `DROP-FN-04` | First sample null; increase yields delta; counter reset yields null; contract example. |
+| `moving_average_first_point` | `DROP-FN-06` | Graphite-web trailing window including the current step: first point is the current value (not null). |
+| `moving_average_contract_example`, `moving_average_contract_first_point` | `DROP-FN-06` | Two-point trailing averages `[100, 105, 107.5, 112.5, 125]`. |
+| `summarize_contract_example`, `summarize_name_contract_example` | `DROP-FN-05` | Epoch-aligned 2-minute buckets emit `[(-240, 210), (-120, 225), (0, 130)]` and the exact spaced name. |
+
+### `GraphiteApiProofs/Tags.lean`
+
+| Theorem | Contract clause | Meaning |
+| --- | --- | --- |
+| `parse_segment_*`, `parse_tags_valid_web1`, `parse_tags_invalid_segment` | `DROP-TAG-02` | `key=value` parsing accepts valid segments and rejects `broken`, empty key, and empty value; any malformed segment rejects the record. |
+| `duplicate_tag_last_wins_contract_example`, `last_value_contract_example` | `DROP-TAG-01` | Repeated `host` keeps the last value `web1`. |
+| `canonical_tagged_name_contract_example` | `DROP-TAG-01` | Contract input `region=us;host=web2;host=web1` canonicalizes to `gold.tagged.cpu;host=web1;region=us`. |
+| `canonical_tagged_name_keys_sorted_contract_example` | `DROP-TAG-01` | Canonical keys are sorted (`host` before `region`). |
+| `output_tags_includes_name_and_tags` | `DROP-TAG-01` | JSON `tags` carries `name`, `host`, and `region`. |
+| `insertion_sort_nat_sorted`, `insertNat_pairwise`, `insertNat_mem` | — | Abstract `Nat` total-order model: insertion sort over keys is sorted for all inputs. |
+
+## Proof-method caveats
+
+- General theorems (`Grid.lean`, general lemmas in `Functions.lean`, the `Nat`
+  insertion-sort theorem) are kernel-checked.
+- Concrete contract examples involving `Rat` arithmetic or `String` reduction
+  use `native_decide` (Lean's `Lean.ofReduceBool`), which evaluates the
+  decidable check in compiled code and adds that constant as an axiom for the
+  theorem. This is standard Lean practice and is noted here for honesty.
+- `Rat` models `f64` arithmetic exactly; floating-point rounding, NaN/+Inf
+  handling beyond the implementation's `is_finite` filters, and formatting of
+  `f64` in canonical names are not modeled (covered by Rust tests).
+
+## Unproven surfaces (explicit)
+
+- General `String`-key canonicalization theorem for arbitrary tag lists
+  (last-write-wins + sortedness is proven for the contract examples and the
+  abstract `Nat` model, and tested on Rust `String` keys; a fully general
+  theorem over `String` lists was **not** formalized).
+- `divideSeries`, `minSeries`, `seriesByTag` selection logic, and `aliasByNode`
+  for arbitrary inputs beyond the checked examples (tested in Rust; not
+  generally proven in Lean).
+- `maxDataPoints` step selection/consolidation.
+- `xFilesFactor` thresholds beyond the trailing-window first-point case.
+- HTTP parsing, URL decoding, JSON/msgpack/CSV serialization shapes.
+- ClickHouse SQL generation, `param_mN` binding, `FINAL` duplicate collapse,
+  and identifier validation (covered by Rust unit/integration tests).
+- The legacy `graphite-api` `movingAverage` profile override — not implemented.
+- Ingest, storage retention, future clipping, pickle, config check, and the
+  full Compose/Grafana end-to-end path (other components / other tasks).

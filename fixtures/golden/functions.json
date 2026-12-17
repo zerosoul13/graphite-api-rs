@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "functions": [
+    {
+      "name": "alias",
+      "target": "alias(golden.counter.requests,'Requests')",
+      "expected_name": "Requests",
+      "expected_values": [1000, 1010, 1020, 1030, 1040, 1050, 1060, 1070, 1080, 1090, 1100, 1110, 1120, 1130, 1140, 1150, 1160, 1170, 1180, 1190]
+    },
+    {
+      "name": "scale",
+      "target": "scale(golden.gauge.cpu,2)",
+      "expected_name": "scale(golden.gauge.cpu,2)",
+      "expected_values": [40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92, 96, 100, 104, 108, 112, 116]
+    },
+    {
+      "name": "offset",
+      "target": "offset(golden.gauge.cpu,5)",
+      "expected_name": "offset(golden.gauge.cpu,5)",
+      "expected_values": [25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63]
+    },
+    {
+      "name": "sumSeries",
+      "target": "sumSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_name": "sumSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_values": [90.0, 91.5, 93.0, 94.5, 96.0, 97.5, 99.0, 100.5, 102.0, 103.5, 105.0, 106.5, 108.0, 109.5, 111.0, 112.5, 114.0, 115.5, 117.0, 118.5]
+    },
+    {
+      "name": "averageSeries",
+      "target": "averageSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_name": "averageSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_values": [45.0, 45.75, 46.5, 47.25, 48.0, 48.75, 49.5, 50.25, 51.0, 51.75, 52.5, 53.25, 54.0, 54.75, 55.5, 56.25, 57.0, 57.75, 58.5, 59.25]
+    },
+    {
+      "name": "maxSeries",
+      "target": "maxSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_name": "maxSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_values": [70.0, 69.5, 69.0, 68.5, 68.0, 67.5, 67.0, 66.5, 66.0, 65.5, 65.0, 64.5, 64.0, 63.5, 63.0, 62.5, 62.0, 61.5, 61.0, 60.5]
+    },
+    {
+      "name": "minSeries",
+      "target": "minSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_name": "minSeries(golden.gauge.cpu,golden.gauge.memory)",
+      "expected_values": [20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58]
+    },
+    {
+      "name": "derivative",
+      "target": "derivative(golden.counter.requests)",
+      "expected_name": "derivative(golden.counter.requests)",
+      "expected_values": [null, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+    },
+    {
+      "name": "nonNegativeDerivative",
+      "target": "nonNegativeDerivative(golden.counter.requests)",
+      "expected_name": "nonNegativeDerivative(golden.counter.requests)",
+      "expected_values": [null, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+    },
+    {
+      "name": "divideSeries",
+      "target": "divideSeries(golden.counter.requests,golden.gauge.cpu)",
+      "expected_name": "divideSeries(golden.counter.requests,golden.gauge.cpu)",
+      "expected_values": [50.0, 45.90909090909091, 42.5, 39.61538461538461, 37.142857142857146, 35.0, 33.125, 31.470588235294116, 30.0, 28.68421052631579, 27.5, 26.428571428571427, 25.454545454545453, 24.565217391304348, 23.75, 23.0, 22.307692307692307, 21.666666666666668, 21.071428571428573, 20.517241379310345]
+    },
+    {
+      "name": "movingAverage",
+      "target": "movingAverage(golden.gauge.cpu,3)",
+      "expected_name": "movingAverage(golden.gauge.cpu,3)",
+      "expected_values": [20.0, 21.0, 22.0, 24.0, 26.0, 28.0, 30.0, 32.0, 34.0, 36.0, 38.0, 40.0, 42.0, 44.0, 46.0, 48.0, 50.0, 52.0, 54.0, 56.0]
+    },
+    {
+      "name": "sumSeries wildcard",
+      "target": "sumSeries(golden.gauge.*)",
+      "expected_name": "sumSeries(golden.gauge.*)",
+      "expected_values": [90.0, 91.5, 93.0, 94.5, 96.0, 97.5, 99.0, 100.5, 102.0, 103.5, 105.0, 106.5, 108.0, 109.5, 111.0, 112.5, 114.0, 115.5, 117.0, 118.5]
+    }
+  ]
+}
+

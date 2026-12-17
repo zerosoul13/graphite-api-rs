@@ -1,0 +1,372 @@
+//! End-to-end HTTP integration tests against a mock ClickHouse HTTP endpoint.
+//!
+//! These tests exercise `ClickHouseSource` SQL generation, parameter binding
+//! (metric names must travel as `param_mN` query parameters, never as SQL
+//! text), tag canonicalization, discovery, rendering formats, and Prometheus
+//! instrumentation without requiring a live ClickHouse server.
+
+use graphite_api::config::Config;
+use graphite_api::http::{AppState, QueryParams, dispatch};
+use graphite_api::metrics::ApiMetrics;
+use graphite_api::query::ClickHouseSource;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use tiny_http::{Header, Response, Server};
+use url::form_urlencoded;
+
+const BASE: i64 = 1_700_000_040;
+
+#[derive(Clone)]
+struct StoredPoint {
+    metric: String,
+    timestamp: i64,
+    value: f64,
+}
+
+fn fixture_points() -> Vec<StoredPoint> {
+    let mut points = Vec::new();
+    let mut add = |metric: &str, offset: i64, value: f64| {
+        points.push(StoredPoint {
+            metric: metric.to_string(),
+            timestamp: BASE + offset,
+            value,
+        });
+    };
+    for (index, value) in [1000.0, 1020.0, 1040.0].iter().enumerate() {
+        add("golden.counter.requests", index as i64 * 60, *value);
+    }
+    for (index, value) in [20.0, 24.0, 28.0].iter().enumerate() {
+        add("golden.gauge.cpu", index as i64 * 60, *value);
+    }
+    for (index, value) in [70.0, 68.0, 66.0].iter().enumerate() {
+        add("golden.gauge.memory", index as i64 * 60, *value);
+    }
+    add("gold.tagged.cpu;region=us;host=web2;host=web1", -120, 10.0);
+    add("gold.tagged.cpu;region=us;host=web2;host=web1", -60, 12.0);
+    add("gold.tagged.cpu;region=us;host=web2", -120, 20.0);
+    add("gold.tagged.cpu;region=us;host=web2", -60, 22.0);
+    add("gold.tagged.invalid;host=web1;broken", -120, 99.0);
+    points
+}
+
+type QueryLog = Arc<Mutex<Vec<(String, String)>>>;
+
+fn spawn_mock_clickhouse() -> (String, QueryLog) {
+    let server = Server::http("127.0.0.1:0").expect("bind mock ClickHouse");
+    let addr = server.server_addr().to_ip().expect("socket address");
+    let points = fixture_points();
+    let log: QueryLog = Arc::new(Mutex::new(Vec::new()));
+    let log_clone = Arc::clone(&log);
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let url = request.url().to_string();
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            log_clone.lock().unwrap().push((url.clone(), body.clone()));
+
+            let response_body = if body.contains("SELECT 1") {
+                "1\n".to_string()
+            } else if body.contains("GROUP BY metric") {
+                let mut names: Vec<String> = Vec::new();
+                for point in &points {
+                    if !names.contains(&point.metric) {
+                        names.push(point.metric.clone());
+                    }
+                }
+                let mut out = String::new();
+                for name in names {
+                    let mut min_ts = i64::MAX;
+                    let mut max_ts = i64::MIN;
+                    for point in points.iter().filter(|point| point.metric == name) {
+                        min_ts = min_ts.min(point.timestamp);
+                        max_ts = max_ts.max(point.timestamp);
+                    }
+                    out.push_str(&format!("{name}\t{min_ts}\t{max_ts}\n"));
+                }
+                out
+            } else {
+                let times = parse_to_date_times(&body);
+                let start = times.first().copied().unwrap_or(i64::MIN);
+                let end = times.get(1).copied().unwrap_or(i64::MAX);
+                let parsed: Vec<(String, String)> = form_urlencoded::parse(
+                    url.split_once('?')
+                        .map(|(_, query)| query)
+                        .unwrap_or("")
+                        .as_bytes(),
+                )
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+                let names: Vec<&str> = parsed
+                    .iter()
+                    .filter(|(key, _)| key.starts_with("param_m"))
+                    .map(|(_, value)| value.as_str())
+                    .collect();
+                let mut out = String::new();
+                for point in &points {
+                    if names.contains(&point.metric.as_str())
+                        && point.timestamp >= start
+                        && point.timestamp < end
+                    {
+                        out.push_str(&format!(
+                            "{}\t{}\t{}\n",
+                            point.metric, point.timestamp, point.value
+                        ));
+                    }
+                }
+                out
+            };
+            let header = Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap();
+            let _ = request.respond(Response::from_string(response_body).with_header(header));
+        }
+    });
+    (format!("http://{addr}"), log)
+}
+
+fn parse_to_date_times(sql: &str) -> Vec<i64> {
+    let mut out = Vec::new();
+    let mut rest = sql;
+    while let Some((_, after)) = rest.split_once("toDateTime(") {
+        let Some(end) = after.find(')') else {
+            break;
+        };
+        if let Ok(value) = after[..end].parse::<i64>() {
+            out.push(value);
+        }
+        rest = &after[end + 1..];
+    }
+    out
+}
+
+fn build_state(clickhouse_url: &str) -> AppState {
+    let config = Config {
+        clickhouse_url: clickhouse_url.to_string(),
+        database: "graphite".into(),
+        table: "metrics".into(),
+        user: "brownfield".into(),
+        password: "brownfield-demo".into(),
+        http_addr: "127.0.0.1:0".into(),
+        default_step_seconds: 60,
+        max_range_seconds: 31 * 24 * 60 * 60,
+    };
+    let metrics = Arc::new(ApiMetrics::new());
+    let source = Arc::new(ClickHouseSource::new(config.clone(), metrics.clone()));
+    AppState::new(config, source, metrics)
+}
+
+#[test]
+fn mock_clickhouse_round_trip_and_parameter_safety() {
+    let (url, log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+    let params = QueryParams::parse(&format!(
+        "target=sumSeries(golden.gauge.*)&from={}&until={}&format=json",
+        BASE - 60,
+        BASE + 120
+    ));
+    let reply = dispatch("/render", &params, &state);
+    assert_eq!(
+        reply.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&reply.body).expect("json");
+    let series = payload.as_array().expect("series array");
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0]["target"], "sumSeries(golden.gauge.*)");
+    let values: Vec<Option<f64>> = series[0]["datapoints"]
+        .as_array()
+        .expect("datapoints")
+        .iter()
+        .map(|point| point[0].as_f64())
+        .collect();
+    assert_eq!(values, vec![Some(90.0), Some(92.0), Some(94.0)]);
+    let timestamps: Vec<i64> = series[0]["datapoints"]
+        .as_array()
+        .expect("datapoints")
+        .iter()
+        .map(|point| point[1].as_i64().expect("timestamp"))
+        .collect();
+    assert_eq!(timestamps, vec![BASE, BASE + 60, BASE + 120]);
+
+    // Verify every fetch query used parameter placeholders and never
+    // interpolated metric names into SQL text.
+    let logged = log.lock().unwrap();
+    let queries: Vec<&(String, String)> = logged
+        .iter()
+        .filter(|(_, body)| !body.contains("GROUP BY metric") && !body.contains("SELECT 1"))
+        .collect();
+    assert_eq!(queries.len(), 1, "expected one points query");
+    let (query_url, sql) = queries[0];
+    assert!(
+        sql.contains("{m0:String}"),
+        "SQL must use placeholders: {sql}"
+    );
+    assert!(
+        sql.contains("FINAL"),
+        "SQL must deduplicate with FINAL: {sql}"
+    );
+    assert!(
+        !sql.contains("golden.gauge.cpu"),
+        "metric name leaked into SQL: {sql}"
+    );
+    assert!(
+        query_url.contains("param_m0=golden.gauge.cpu"),
+        "metric name missing from query params: {query_url}"
+    );
+    assert!(query_url.contains("param_m1=golden.gauge.memory"));
+}
+
+#[test]
+fn find_index_tags_and_prometheus_surface() {
+    let (url, _log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+
+    let index = dispatch("/metrics/index.json", &QueryParams::default(), &state);
+    assert_eq!(index.status, 200);
+    let names: Vec<String> = serde_json::from_slice(&index.body).expect("index json");
+    assert!(names.contains(&"golden.gauge.cpu".to_string()));
+    assert!(names.contains(&"gold.tagged.cpu;host=web1;region=us".to_string()));
+    assert!(names.contains(&"gold.tagged.cpu;host=web2;region=us".to_string()));
+    assert!(!names.iter().any(|name| name.contains("invalid")));
+
+    let find = dispatch(
+        "/metrics/find",
+        &QueryParams::parse("query=golden.*&format=msgpack"),
+        &state,
+    );
+    assert_eq!(find.status, 200);
+    let nodes: Vec<serde_json::Value> =
+        rmp_serde::from_slice(&find.body).expect("msgpack find response");
+    assert_eq!(nodes.len(), 2);
+
+    let tagged = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=seriesByTag('name=gold.tagged.cpu','host=web2')&from={}&until={}",
+            BASE - 180,
+            BASE - 60
+        )),
+        &state,
+    );
+    assert_eq!(tagged.status, 200);
+    let payload: serde_json::Value = serde_json::from_slice(&tagged.body).expect("json");
+    assert_eq!(payload[0]["target"], "gold.tagged.cpu;host=web2;region=us");
+    assert_eq!(payload[0]["tags"]["name"], "gold.tagged.cpu");
+    assert_eq!(payload[0]["tags"]["host"], "web2");
+    assert_eq!(payload[0]["tags"]["region"], "us");
+    let values: Vec<f64> = payload[0]["datapoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|point| point[0].as_f64().unwrap())
+        .collect();
+    assert_eq!(values, vec![20.0, 22.0]);
+
+    let render = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=alias(golden.gauge.cpu,'cpu')&from={}&until={}&format=csv",
+            BASE - 60,
+            BASE + 120
+        )),
+        &state,
+    );
+    assert_eq!(render.status, 200);
+    let csv = String::from_utf8(render.body).unwrap();
+    assert!(csv.starts_with("Target,"), "csv header: {csv}");
+    assert!(csv.contains("cpu,20,24,28"), "csv values: {csv}");
+
+    let metrics = dispatch("/metrics", &QueryParams::default(), &state);
+    assert_eq!(metrics.status, 200);
+    let text = String::from_utf8(metrics.body).unwrap();
+    assert!(text.contains("brownfield_graphite_api_http_requests_total{route=\"render\"}"));
+    assert!(text.contains(
+        "brownfield_graphite_api_render_function_requests_total{function=\"seriesByTag\"}"
+    ));
+    assert!(text.contains("brownfield_graphite_api_clickhouse_queries_total"));
+    assert!(text.contains("brownfield_graphite_api_clickhouse_query_rows_total"));
+    assert!(text.contains("brownfield_graphite_api_clickhouse_query_duration_seconds_count"));
+    assert!(text.contains("brownfield_graphite_api_build_info"));
+
+    let health = dispatch("/readyz", &QueryParams::default(), &state);
+    assert_eq!(health.status, 200);
+
+    // Sanity: untagged render does not invent tags.
+    let plain = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=golden.gauge.cpu&from={}&until={}",
+            BASE - 60,
+            BASE + 120
+        )),
+        &state,
+    );
+    let plain_json: serde_json::Value = serde_json::from_slice(&plain.body).expect("json");
+    let tags = plain_json[0]["tags"].as_object().unwrap();
+    assert!(tags.is_empty());
+}
+
+fn spawn_api_server(state: Arc<AppState>) -> String {
+    let server = Server::http("127.0.0.1:0").expect("bind API server");
+    let addr = server.server_addr().to_ip().expect("socket address");
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            graphite_api::http::handle_request(request, &state);
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn real_http_server_round_trip() {
+    let (clickhouse_url, _log) = spawn_mock_clickhouse();
+    let state = Arc::new(build_state(&clickhouse_url));
+    let api = spawn_api_server(state);
+
+    let health: String = ureq::get(&format!("{api}/healthz"))
+        .call()
+        .expect("healthz")
+        .into_string()
+        .expect("healthz body");
+    assert_eq!(health, "ok\n");
+
+    let render = ureq::get(&format!(
+        "{api}/render?target=scale(golden.gauge.cpu,2)&from={}&until={}",
+        BASE - 60,
+        BASE + 120
+    ))
+    .call()
+    .expect("render");
+    assert_eq!(
+        render.header("Content-Type"),
+        Some("application/json"),
+        "content type"
+    );
+    let body = render.into_string().expect("render body");
+    let payload: serde_json::Value = serde_json::from_str(&body).expect("render json");
+    assert_eq!(payload[0]["target"], "scale(golden.gauge.cpu,2)");
+    let values: Vec<f64> = payload[0]["datapoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|point| point[0].as_f64().unwrap())
+        .collect();
+    assert_eq!(values, vec![40.0, 48.0, 56.0]);
+
+    let metrics = ureq::get(&format!("{api}/metrics"))
+        .call()
+        .expect("metrics")
+        .into_string()
+        .expect("metrics body");
+    assert!(
+        metrics.contains("brownfield_graphite_api_http_responses_total{status=\"200\"} 2"),
+        "status counter: {metrics}"
+    );
+    assert!(metrics.contains("brownfield_graphite_api_http_request_duration_seconds_count 2"));
+
+    let missing = ureq::get(&format!("{api}/nope")).call();
+    match missing {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, 404),
+        other => panic!("expected 404, got {other:?}"),
+    }
+}

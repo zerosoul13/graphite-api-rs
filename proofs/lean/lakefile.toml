@@ -1,0 +1,6 @@
+name = "GraphiteApiProofs"
+version = "0.1.0"
+defaultTargets = ["GraphiteApiProofs"]
+
+[[lean_lib]]
+name = "GraphiteApiProofs"
