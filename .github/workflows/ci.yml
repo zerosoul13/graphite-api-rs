@@ -6,6 +6,31 @@ on:
   pull_request:
 
 jobs:
+  proof-freshness:
+    name: README proof wall matches evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check out README Proof Wall gate
+        uses: actions/checkout@v4
+        with:
+          repository: zerosoul13/graphite-rs-stack
+          ref: main
+          path: graphite-rs-stack
+      - name: Proof-freshness gate
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -eu
+          args="--stack-dir graphite-rs-stack --component api --component-dir . --offline"
+          if [ -n "${BASE_REF:-}" ]; then
+            git fetch --no-tags --quiet origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+            args="$args --base-ref origin/${BASE_REF}"
+          fi
+          python3 graphite-rs-stack/scripts/proof_freshness.py $args
+
   rust:
     runs-on: ubuntu-latest
     services:
