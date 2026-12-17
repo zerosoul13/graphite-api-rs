@@ -39,6 +39,13 @@ listed explicitly in [Compatibility matrix](#compatibility-matrix),
 - `GET /version` — API version string.
 - `GET /healthz`, `GET /readyz` on the Graphite port (`9112`-style Prometheus
   listener also serves `/health` and `/healthz`).
+- **graphite-web remote-storage compatibility** — graphite-web's `RemoteReader`
+  requests raw series with `local=1`/`noCache=1` and evaluates Graphite
+  functions locally, expecting each fetched series aligned to the requested
+  grid with leading `null`s (which graphite-web trims for its final output).
+  Requests carrying `local=1` or `noCache=1` therefore receive leading-null
+  padding back to the first grid slot after `from`; direct API/conformance
+  requests keep the contract `DROP-API-02` first-in-window-sample start.
 
 ### Starter functions
 
@@ -242,7 +249,8 @@ environment.
 | Config compatibility | Env contract matches demo stack; invalid values fail fast; `GRAPHITE_API_CONFIG` rejected clearly; profile switch | Config unit tests | Partial: legacy YAML/Python config shapes not supported |
 | Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Plaintext/pickle ingest, retention, raw ClickHouse rows | Owned by ingest/go-carbon port; conformance passes against the stack's interim ingest with `RETENTION_SECONDS=86400` | Out of scope for this API / other components |
 | Config check signals (`DROP-CFG-*`) | go-carbon reference config accept / invalid reject | Owned by go-carbon port; skipped by the API target | Out of scope for this API / other components |
-| Stack Compose / Grafana e2e | Full containerized graphite-web + Grafana dashboard path | Not executable in this environment (no Podman/Docker runtime); wired in `graphite-rs-stack` CI | **Unproven here**; CI owns containerized run |
+| graphite-web remote storage | Leading-null grid alignment for graphite-web `RemoteReader` fetch (`local=1`/`noCache=1`) so locally evaluated functions match golden outputs | Unit test; local graphite-web 1.2.1-pre2 + `scripts/verify.py` check: `12/12` golden targets match end to end | Tested (outside drop-in contract) |
+| Stack Compose / Grafana e2e | Full containerized graphite-web + Grafana dashboard path | Local native graphite-web verified (`12/12` golden targets); full Compose + Grafana not executable here (no Podman/Docker runtime); wired in `graphite-rs-stack` CI | **Partial**: local graphite-web path tested; containerized Grafana path **unproven here** |
 
 ## Known gaps and deviations
 
@@ -255,21 +263,22 @@ environment.
    `GRAPHITE_API_CONFIG` is rejected explicitly and environment configuration is
    used. The legacy `movingAverage` override is available via
    `GRAPHITE_API_PROFILE=graphite-api`.
-3. **Tag canonicalization on read** — raw stored names are canonicalized by
+3. **graphite-web remote fetch padding** — the API pads leading `null`s only when `local=1` or `noCache=1` is present (graphite-web `RemoteReader`). Direct Graphite render clients and the conformance suite never receive that padding.
+4. **Tag canonicalization on read** — raw stored names are canonicalized by
    this API. If two different raw tag orderings canonicalize to the same
    series and share a timestamp, `grid_from_points` averages the duplicate
    points in the bucket rather than applying last-write-wins; canonicalizing
    at ingest avoids this. Invalid tagged records are hidden from discovery and
    render.
-4. **No cache** — no cache is implemented, so no cache hit/miss Prometheus
+5. **No cache** — no cache is implemented, so no cache hit/miss Prometheus
    metrics are exported.
-5. **Ingest-side retention** — effective 24-hour retention (`DROP-STO-02`)
+6. **Ingest-side retention** — effective 24-hour retention (`DROP-STO-02`)
    must be enforced by ingest; the stack Compose config sets
    `RETENTION_SECONDS=86400` to match the reference `60s:24h` profile. Query
    time only hides future samples and out-of-window points.
-6. **Image rendering / PNG** — only `json`, `msgpack`, and `csv` render
+7. **Image rendering / PNG** — only `json`, `msgpack`, and `csv` render
    formats are supported; graphical functions and PNG output are out of scope.
-7. **Compose e2e not run in the handoff environment** — Podman/Docker were
+8. **Compose e2e not run in the handoff environment** — Podman/Docker were
    unavailable; validation here ran the binary and stack interim ingest against
    a real local ClickHouse instance, plus the full `graphite-rs-stack`
    conformance suite with a no-lifecycle local target.

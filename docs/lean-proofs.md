@@ -85,10 +85,10 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
 - Query-time clipping of future-dated samples (`DROP-TIME-03` at the render
   boundary) beyond the Rust unit/conformance tests; the ingest-side future and
   retention models live in `graphite-rs-stack/proofs/lean`.
-- HTTP parsing, URL decoding, JSON/msgpack/CSV serialization shapes, and the
-  Prometheus metric contract (covered by Rust unit/integration tests; the
-  monitoring contract is explicitly excluded from the drop-in compatibility
-  contract).
+- HTTP parsing, URL decoding, JSON/msgpack/CSV serialization shapes, the
+  graphite-web remote-fetch leading-null padding shim, and the Prometheus
+  metric contract (covered by Rust unit/integration and local graphite-web
+  tests; the shim and monitoring contract are outside the drop-in contract).
 - ClickHouse SQL generation, `param_mN` binding, `FINAL` duplicate collapse,
   and identifier validation (covered by Rust unit/integration tests).
 - Legacy `graphite-api` YAML/Python configuration file parsing — not

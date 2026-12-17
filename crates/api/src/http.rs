@@ -25,7 +25,7 @@ use crate::config::Config;
 use crate::functions::Evaluator;
 use crate::metrics::ApiMetrics;
 use crate::query::MetricSource;
-use crate::series::{FindNode, Series, align_window, find_nodes, now_unix, resolve_time};
+use crate::series::{FindNode, Series, Window, align_window, find_nodes, now_unix, resolve_time};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -520,6 +520,14 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
             }
         }
     }
+    // graphite-web's RemoteReader fetches raw series with `local=1`/`noCache=1`
+    // and evaluates Graphite functions locally. Its storage abstraction expects
+    // series aligned to the requested grid with leading nulls, which it trims
+    // when serializing the final render. Direct Graphite API clients keep the
+    // contract DROP-API-02 first-in-window-sample start.
+    if is_graphite_web_fetch(params) {
+        pad_leading_nulls(&mut all_series, window);
+    }
 
     match format.as_str() {
         "msgpack" => {
@@ -559,6 +567,33 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
                 .collect();
             encode_json(200, &payload)
         }
+    }
+}
+
+fn is_graphite_web_fetch(params: &QueryParams) -> bool {
+    params.get("noCache") == Some("1") || params.get("local") == Some("1")
+}
+
+/// Extend each series backwards to the first grid slot after `from` with
+/// `null` values, for graphite-web remote-storage compatibility.
+fn pad_leading_nulls(series: &mut [Series], window: Window) {
+    let pad_start = window.from + window.step as i64;
+    for item in series.iter_mut() {
+        if item.step == 0 || item.start <= pad_start {
+            continue;
+        }
+        let delta = (item.start - pad_start) as u64;
+        if !delta.is_multiple_of(item.step) {
+            continue;
+        }
+        let missing = (delta / item.step) as usize;
+        if item.values.len() + missing > crate::series::MAX_DATA_POINTS {
+            continue;
+        }
+        let mut values = vec![None; missing];
+        values.extend_from_slice(&item.values);
+        item.values = values;
+        item.start = pad_start;
     }
 }
 
@@ -679,6 +714,31 @@ mod tests {
         assert_eq!(dispatch("/metrics/find", &find, &state).status, 200);
         assert_eq!(dispatch("/metrics/index.json", &params, &state).status, 200);
         assert_eq!(dispatch("/metrics/expand", &find, &state).status, 200);
+        let padded = pad_leading_nulls_for_test(
+            vec![Series::new(
+                "golden.gauge.cpu".into(),
+                "golden.gauge.cpu".into(),
+                120,
+                300,
+                60,
+                vec![Some(1.0), Some(2.0), Some(3.0)],
+                BTreeMap::new(),
+            )],
+            0,
+            300,
+            60,
+        );
+        assert_eq!(padded[0].start, 60);
+        assert_eq!(
+            padded[0].values,
+            vec![None, Some(1.0), Some(2.0), Some(3.0)]
+        );
+        let graphite_web_params =
+            QueryParams::parse("target=golden.gauge.cpu&from=0&until=300&noCache=1&local=1");
+        assert!(is_graphite_web_fetch(&graphite_web_params));
+        assert!(!is_graphite_web_fetch(&QueryParams::parse(
+            "target=golden.gauge.cpu&from=0"
+        )));
         let future = QueryParams::parse("target=golden.gauge.cpu&from=4000000000&until=4000000100");
         let future_reply = dispatch("/render", &future, &state);
         assert_eq!(future_reply.status, 200);
@@ -703,5 +763,15 @@ mod tests {
         assert_eq!(route_name("/metrics/index.json"), "index");
         assert_eq!(route_name("/version"), "version");
         assert_eq!(route_name("/"), "root");
+    }
+
+    fn pad_leading_nulls_for_test(
+        mut series: Vec<Series>,
+        from: i64,
+        until: i64,
+        step: u64,
+    ) -> Vec<Series> {
+        pad_leading_nulls(&mut series, Window { from, until, step });
+        series
     }
 }

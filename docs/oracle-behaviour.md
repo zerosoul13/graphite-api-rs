@@ -41,6 +41,11 @@
 - **CSV render** — `Target` header with timestamps from the first series, then
   `name,value,...` rows with empty cells for nulls and RFC-style quoting of
   names containing commas/quotes/newlines.
+- **graphite-web remote fetch** — `RemoteReader` requests with `local=1`/`noCache=1`
+  receive series padded with leading `null`s from the first grid slot after
+  `from`, matching the grid-aligned storage view graphite-web expects before it
+  evaluates functions locally. Direct clients keep the `DROP-API-02`
+  first-in-window-sample start.
 - **Graphite `/metrics`** — Graphite metric discovery (`/metrics/find`
   equivalent); without `query` it returns HTTP 400 with
   `{"error":"missing required query parameter"}`. Prometheus exposition lives
