@@ -87,6 +87,68 @@ jobs:
           fi
           python3 scripts/verify_live.py
 
+  performance-gate:
+    name: Query/render performance gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CLICKHOUSE_URL: http://127.0.0.1:8123
+      CLICKHOUSE_USER: brownfield
+      CLICKHOUSE_PASSWORD: brownfield-demo
+      GRAPHITE_WEB_PYTHON: ${{ github.workspace }}/.venv-oracle/bin/python
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Install pinned graphite-web 1.1.10 oracle
+        run: |
+          python3 -m venv .venv-oracle
+          .venv-oracle/bin/pip install --quiet --upgrade pip
+          .venv-oracle/bin/pip install --quiet "Django==2.2.28" "whisper==1.1.10" "graphite-web==1.1.10"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - name: Build subject
+        run: cargo build --release --locked --bin graphite-api
+      - name: Run short performance gate
+        run: |
+          set -euo pipefail
+          python3 bench/bench.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --report bench/results/gate.json \
+            --markdown bench/results/gate.md
+      - name: Publish gate report to job summary
+        if: always()
+        run: |
+          if [ -f bench/results/gate.md ]; then
+            { echo "## graphite-api-rs performance gate"; echo; cat bench/results/gate.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-gate-report
+          path: |
+            bench/results/gate.json
+            bench/results/gate.md
+          if-no-files-found: warn
+
   conformance:
     runs-on: ubuntu-latest
     services:

@@ -218,9 +218,14 @@ Rust implementation refines the model. That implementation-refinement proof is p
 ### CI
 
 `.github/workflows/ci.yml` runs formatting, clippy, unit + integration tests,
-the live ClickHouse verification (ClickHouse service container), and
-`lake build` for the Lean proofs. Golden-signal parity is gated by
-`graphite-rs-stack`'s `rust-compose` CI job against `targets/graphite-rs-stack.json`.
+the live ClickHouse verification (ClickHouse service container), the short
+query/render performance gate (`bench/bench.py`, against the pinned graphite-web
+1.1.10 oracle), and `lake build` for the Lean proofs. Golden-signal parity is
+gated by `graphite-rs-stack`'s `rust-compose` CI job against
+`targets/graphite-rs-stack.json`. The weekly/manual
+`.github/workflows/bench.yml` runs the full benchmark, baseline regression
+gate, and soak; see [Performance and soak](#performance-and-soak) and
+[`bench/README.md`](bench/README.md).
 
 ## Stack integration (`graphite-rs-stack`)
 

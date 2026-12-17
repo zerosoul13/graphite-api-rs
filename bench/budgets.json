@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "reference": {
+    "note": "Thresholds are derived from the published baseline in bench/results/baseline.json; see bench/README.md.",
+    "oracle": "graphite-web 1.1.10 (6d5d845303eba9d1a2feeec58176420543374991), Whisper 1.1.10",
+    "subject": "graphite-api-rs 0.1.0",
+    "clickhouse": "27.1.1.490 (local published run); stack-pinned CI service clickhouse/clickhouse-server:26.3.78.119",
+    "generated_at": "2026-12-17",
+    "hardware": "AMD Ryzen 7 5700G with Radeon Graphics, 16 CPUs, kernel 6.18.58.1-microsoft-standard-WSL2 (shared sandbox VM)"
+  },
+  "benchmark": {
+    "runs": 3,
+    "latency_iterations": 25,
+    "throughput_seconds": 1.5,
+    "throughput_concurrency": 4
+  },
+  "ci_gate": {
+    "functions": [
+      "sumSeries",
+      "movingAverage",
+      "nonNegativeDerivative",
+      "keepLastValue",
+      "divideSeries"
+    ],
+    "runs": 2,
+    "latency_iterations": 10,
+    "throughput_seconds": 0.75,
+    "throughput_concurrency": 2,
+    "max_subject_latency_p95_ms": 500.0,
+    "max_subject_latency_p95_ratio_vs_oracle": 5.0,
+    "min_subject_throughput_req_s": 5.0,
+    "max_subject_clickhouse_query_p95_ms": 500.0,
+    "max_subject_clickhouse_query_mean_ms": 500.0,
+    "max_subject_clickhouse_query_errors": 0,
+    "max_subject_peak_rss_mb": 256.0
+  },
+  "regression": {
+    "latency_p95_increase_pct": 50.0,
+    "latency_p50_increase_pct": 50.0,
+    "throughput_drop_pct": 35.0,
+    "cpu_ms_per_request_increase_pct": 100.0,
+    "clickhouse_query_p95_increase_pct": 150.0,
+    "peak_rss_increase_pct": 80.0
+  },
+  "soak": {
+    "duration_seconds": 180.0,
+    "rate_req_s": 40.0,
+    "concurrency": 4,
+    "post_restart_seconds": 10.0,
+    "sample_interval_seconds": 5.0,
+    "stop_timeout_seconds": 10.0,
+    "max_peak_rss_mb": 128.0,
+    "max_rss_growth_mb": 32.0,
+    "max_sustained_p95_ms": 500.0,
+    "max_query_errors": 0,
+    "max_http_errors": 0
+  }
+}

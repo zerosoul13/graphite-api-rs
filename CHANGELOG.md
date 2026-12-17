@@ -8,6 +8,22 @@ section before tagging.
 
 ## [Unreleased]
 
+### Added
+
+- Query/render benchmark harness (`bench/loadtest.py`, `bench/bench.py`) against
+  the pinned graphite-web 1.1.10 + Whisper oracle: sequential p50/p95/p99
+  latency, closed-loop throughput per function, CPU per request, peak RSS, and
+  ClickHouse query latency from `system.query_log` (Prometheus histogram
+  fallback), with response parity verification and Markdown/JSON reports.
+- Soak harness (`bench/soak.py`) covering sustained mixed render load,
+  retention/window probes (active window, `from` exclusive/`until` inclusive,
+  stale point outside active window, future clipping, range cap), and restart
+  with data/responses unchanged across stop and start.
+- Performance budgets and regression gates (`bench/budgets.json`, committed
+  baseline, `bench/README.md`) wired into a `performance-gate` PR job in
+  `.github/workflows/ci.yml` and a weekly/manual full benchmark + soak workflow
+  in `.github/workflows/bench.yml`.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
