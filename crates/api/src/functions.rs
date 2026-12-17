@@ -16,6 +16,7 @@
 //! Evaluated series follow Graphite-web grid semantics (`(from, until]`, with
 //! the grid starting at the first stored sample strictly after `from`).
 
+use crate::config::ApiProfile;
 use crate::metrics::ApiMetrics;
 use crate::query::MetricSource;
 use crate::series::{
@@ -43,14 +44,24 @@ pub enum Value {
 pub struct Evaluator<'a> {
     source: &'a dyn MetricSource,
     metrics: &'a ApiMetrics,
+    profile: ApiProfile,
     catalog: Option<MetricCatalog>,
 }
 
 impl<'a> Evaluator<'a> {
     pub fn new(source: &'a dyn MetricSource, metrics: &'a ApiMetrics) -> Self {
+        Self::with_profile(source, metrics, ApiProfile::GraphiteWeb)
+    }
+
+    pub fn with_profile(
+        source: &'a dyn MetricSource,
+        metrics: &'a ApiMetrics,
+        profile: ApiProfile,
+    ) -> Self {
         Self {
             source,
             metrics,
+            profile,
             catalog: None,
         }
     }
@@ -70,6 +81,7 @@ impl<'a> Evaluator<'a> {
         let mut context = EvalContext {
             source: self.source,
             metrics: self.metrics,
+            profile: self.profile,
             catalog: &catalog,
             from: window.from,
             until: window.until,
@@ -257,6 +269,7 @@ impl Parser {
 struct EvalContext<'a> {
     source: &'a dyn MetricSource,
     metrics: &'a ApiMetrics,
+    profile: ApiProfile,
     catalog: &'a MetricCatalog,
     /// Exclusive aligned lower bound.
     from: i64,
@@ -344,8 +357,10 @@ impl EvalContext<'_> {
 
     fn eval_call(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
         let lower = name.to_ascii_lowercase();
-        let canonical = canonical_function(&lower)
-            .ok_or_else(|| format!("unsupported Graphite function `{name}`"))?;
+        let Some(canonical) = canonical_function(&lower) else {
+            self.metrics.inc_function("other");
+            return Err(format!("unsupported Graphite function `{name}`"));
+        };
         self.metrics.inc_function(canonical);
 
         match canonical {
@@ -727,6 +742,7 @@ impl EvalContext<'_> {
             let mut extended = EvalContext {
                 source: self.source,
                 metrics: self.metrics,
+                profile: self.profile,
                 catalog: self.catalog,
                 from: extended_from,
                 until: original_until,
@@ -776,6 +792,16 @@ impl EvalContext<'_> {
                     let average = non_null.iter().sum::<f64>() / non_null.len() as f64;
                     values.push(average.is_finite().then_some(average));
                 }
+            }
+            if self.profile == ApiProfile::GraphiteApi {
+                // Legacy brutasse/graphite-api 1.1.3 lags the trailing window
+                // by one step with a leading null (contract DROP-FN-06).
+                let mut lagged = Vec::with_capacity(values.len());
+                lagged.push(None);
+                if values.len() > 1 {
+                    lagged.extend_from_slice(&values[..values.len() - 1]);
+                }
+                values = lagged;
             }
             let name = format!("movingAverage({},{})", item.name, window_label);
             output.push(Series::new(
@@ -1618,6 +1644,25 @@ mod tests {
                 Some(112.5),
                 Some(125.0),
             ],
+        );
+    }
+
+    #[test]
+    fn legacy_graphite_api_profile_lags_moving_average_one_step() {
+        let source = contract_source();
+        let window = contract_window(BASE - 300, BASE);
+        let metrics = ApiMetrics::new();
+        let mut evaluator = Evaluator::with_profile(&source, &metrics, ApiProfile::GraphiteApi);
+        let series = evaluator
+            .evaluate("movingAverage(gold.moving.counter,2)", window)
+            .expect("legacy movingAverage");
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0].name, "movingAverage(gold.moving.counter,2)");
+        assert_eq!(series[0].start, BASE - 240);
+        assert_eq!(series[0].step, 60);
+        assert_eq!(
+            series[0].values,
+            vec![None, Some(100.0), Some(105.0), Some(107.5), Some(112.5)]
         );
     }
 

@@ -5,7 +5,12 @@ Project: [`proofs/lean/`](../proofs/lean) — builds with `lake build`
 
 Status on 2026-12-17: `lake build` succeeds for
 `GraphiteApiProofs.Grid`, `GraphiteApiProofs.Functions`, and
-`GraphiteApiProofs.Tags`.
+`GraphiteApiProofs.Tags` (11 jobs, no `sorry`).
+
+This repository's proofs model the clauses of the approved drop-in contract
+v0.1.0 (`graphite-rs-stack/docs/contract/drop-in.md`) that the Graphite API
+port owns. The stack repository also carries the independent contract model in
+`graphite-rs-stack/proofs/lean/` with clause traceability in its `README.md`.
 
 ## What is proven
 
@@ -39,6 +44,8 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
 | `nonNeg_first_is_none`, `nonNeg_increase`, `nonNeg_reset`, `non_negative_derivative_contract_example` | `DROP-VAL-01`, `DROP-FN-04` | First sample null; increase yields delta; counter reset yields null; contract example. |
 | `moving_average_first_point` | `DROP-FN-06` | Graphite-web trailing window including the current step: first point is the current value (not null). |
 | `moving_average_contract_example`, `moving_average_contract_first_point` | `DROP-FN-06` | Two-point trailing averages `[100, 105, 107.5, 112.5, 125]`. |
+| `moving_average_legacy_contract_example` | `DROP-FN-06` (legacy override) | Legacy `graphite-api` lagging sequence `[null, 100, 105, 107.5, 112.5]`. |
+| `moving_average_profile_divergence` | `DROP-FN-06` | The first step differs between the `graphite-web` and legacy `graphite-api` profiles. |
 | `summarize_contract_example`, `summarize_name_contract_example` | `DROP-FN-05` | Epoch-aligned 2-minute buckets emit `[(-240, 210), (-120, 225), (0, 130)]` and the exact spaced name. |
 
 ### `GraphiteApiProofs/Tags.lean`
@@ -75,9 +82,17 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
   generally proven in Lean).
 - `maxDataPoints` step selection/consolidation.
 - `xFilesFactor` thresholds beyond the trailing-window first-point case.
-- HTTP parsing, URL decoding, JSON/msgpack/CSV serialization shapes.
+- Query-time clipping of future-dated samples (`DROP-TIME-03` at the render
+  boundary) beyond the Rust unit/conformance tests; the ingest-side future and
+  retention models live in `graphite-rs-stack/proofs/lean`.
+- HTTP parsing, URL decoding, JSON/msgpack/CSV serialization shapes, and the
+  Prometheus metric contract (covered by Rust unit/integration tests; the
+  monitoring contract is explicitly excluded from the drop-in compatibility
+  contract).
 - ClickHouse SQL generation, `param_mN` binding, `FINAL` duplicate collapse,
   and identifier validation (covered by Rust unit/integration tests).
-- The legacy `graphite-api` `movingAverage` profile override — not implemented.
-- Ingest, storage retention, future clipping, pickle, config check, and the
-  full Compose/Grafana end-to-end path (other components / other tasks).
+- Legacy `graphite-api` YAML/Python configuration file parsing — not
+  implemented; `GRAPHITE_API_CONFIG` is rejected with an explicit diagnostic.
+- Ingest, plaintext/pickle decoding, storage retention (`DROP-STO-02`),
+  go-carbon config checks, and the full Compose/Grafana end-to-end path
+  (other components / other tasks).

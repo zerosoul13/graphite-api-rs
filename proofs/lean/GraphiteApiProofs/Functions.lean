@@ -287,12 +287,28 @@ theorem moving_average_contract_example :
       movingAverageAt 2 xs 3, movingAverageAt 2 xs 4) =
     (some 100, some 105, some (215 / 2), some (225 / 2), some 125) := by native_decide
 
-/-- The legacy `graphite-api` profile lags by one step and starts with
-`null`; the contract pins that override separately from this
-graphite-web-compatible target. -/
 theorem moving_average_contract_first_point :
     movingAverageAt 2 [some 100, some 110, some 105, some 120, some 130] 0 = some 100 := by
   native_decide
+
+/-- Legacy `brutasse/graphite-api` 1.1.3 moves the trailing result one step to
+the right and emits `null` at the first step (`DROP-FN-06` profile override). -/
+def legacyMovingAverageAt (w : Nat) (xs : List Val) (i : Nat) : Val :=
+  match i with
+  | 0 => none
+  | i + 1 => movingAverageAt w xs i
+
+/-- Contract legacy `graphite-api` example (contract section 8.2). -/
+theorem moving_average_legacy_contract_example :
+    let xs : List Val := [some 100, some 110, some 105, some 120, some 130]
+    (legacyMovingAverageAt 2 xs 0, legacyMovingAverageAt 2 xs 1,
+      legacyMovingAverageAt 2 xs 2, legacyMovingAverageAt 2 xs 3,
+      legacyMovingAverageAt 2 xs 4) =
+    (none, some 100, some 105, some (215 / 2), some (225 / 2)) := by native_decide
+
+theorem moving_average_profile_divergence :
+    let xs : List Val := [some 100, some 110, some 105, some 120, some 130]
+    movingAverageAt 2 xs 0 ≠ legacyMovingAverageAt 2 xs 0 := by native_decide
 
 /-! ## Summarize (`DROP-FN-05`) -/
 

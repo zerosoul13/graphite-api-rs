@@ -5,9 +5,18 @@
 //! - `GET /render` — Graphite render (`target`, `from`, `until`, `format`,
 //!   `maxDataPoints`, optional `now`)
 //! - `GET /metrics/find` — metric discovery (`query`/`q`, `format`)
+//! - `GET /metrics/expand` — expanded metric list
 //! - `GET /metrics/index.json` — all metric names
-//! - `GET /metrics` — Prometheus exposition
+//! - `GET /metrics` — Graphite metric discovery (equivalent to `/metrics/find`)
+//! - `GET /version` — API version string
 //! - `GET /healthz`, `GET /readyz` — liveness and ClickHouse readiness
+//!
+//! Prometheus instrumentation is served from the dedicated listener configured
+//! by `PROMETHEUS_ADDR` (contract: `0.0.0.0:9112`) at `/metrics`, `/health`,
+//! and `/healthz`. When `PROMETHEUS_ADDR` is empty the first-slice behaviour is
+//! retained and Prometheus exposition is served on `http_addr/metrics`; the
+//! shared Brownfield metrics contract requires the dedicated listener so that
+//! Graphite's own `/metrics` discovery path is never shadowed.
 //!
 //! `POST` with `application/x-www-form-urlencoded` is accepted for `/render`
 //! and `/metrics/find`, matching Graphite-web's render API.
@@ -20,6 +29,7 @@ use crate::series::{FindNode, Series, align_window, find_nodes, now_unix, resolv
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::thread;
 use std::time::Instant;
 use tiny_http::{Header, Method, Request, Response, Server};
 use url::form_urlencoded;
@@ -148,8 +158,23 @@ struct JsonSeries {
     tags: BTreeMap<String, String>,
 }
 
-/// Bind `config.http_addr` and serve requests until the process exits.
+/// Bind `config.http_addr` (and the dedicated Prometheus listener when
+/// configured) and serve requests until the process exits.
 pub fn serve(state: Arc<AppState>) -> Result<(), String> {
+    if !state.config.prometheus_addr.trim().is_empty() {
+        let prometheus_server = Server::http(&state.config.prometheus_addr).map_err(|error| {
+            format!(
+                "failed to bind Prometheus server on {}: {error}",
+                state.config.prometheus_addr
+            )
+        })?;
+        eprintln!(
+            "graphite-api: Prometheus metrics on http://{}",
+            state.config.prometheus_addr
+        );
+        let metrics = state.metrics.clone();
+        thread::spawn(move || serve_prometheus(prometheus_server, metrics));
+    }
     let server = Server::http(&state.config.http_addr).map_err(|error| {
         format!(
             "failed to bind HTTP server on {}: {error}",
@@ -166,6 +191,45 @@ pub fn serve(state: Arc<AppState>) -> Result<(), String> {
     Ok(())
 }
 
+fn serve_prometheus(server: Server, metrics: Arc<ApiMetrics>) {
+    for request in server.incoming_requests() {
+        let method = method_name(request.method());
+        let path = request.url().split('?').next().unwrap_or("/");
+        let (status, content_type, body) = prometheus_reply(method, path, &metrics);
+        let header = Header::from_bytes("Content-Type", content_type)
+            .unwrap_or_else(|_| Header::from_bytes("Content-Type", "text/plain").unwrap());
+        let response = Response::from_string(body)
+            .with_status_code(status)
+            .with_header(header);
+        let _ = request.respond(response);
+    }
+}
+
+/// Reply for the dedicated Prometheus/health listener.
+pub fn prometheus_reply(
+    method: &str,
+    path: &str,
+    metrics: &ApiMetrics,
+) -> (u16, &'static str, String) {
+    if matches!(method, "GET" | "HEAD") {
+        match path {
+            "/metrics" => (
+                200,
+                "text/plain; version=0.0.4; charset=utf-8",
+                metrics.render(),
+            ),
+            "/health" | "/healthz" => (200, "text/plain; charset=utf-8", "ok\n".to_string()),
+            _ => (404, "text/plain; charset=utf-8", "not found\n".to_string()),
+        }
+    } else {
+        (
+            405,
+            "text/plain; charset=utf-8",
+            "method not allowed\n".to_string(),
+        )
+    }
+}
+
 pub fn handle_request(mut request: Request, state: &AppState) {
     let started = Instant::now();
     let method = request.method().clone();
@@ -175,7 +239,7 @@ pub fn handle_request(mut request: Request, state: &AppState) {
         None => (full_url.as_str(), ""),
     };
     let path = normalized_path(raw_path);
-    state.metrics.inc_route(route_name(path));
+    let route = route_name(path);
 
     let mut params = QueryParams::parse(query);
     let reply = if method == Method::Post {
@@ -197,10 +261,6 @@ pub fn handle_request(mut request: Request, state: &AppState) {
         dispatch(path, &params, state)
     };
 
-    if reply.status >= 400 {
-        state.metrics.inc_http_error();
-    }
-    state.metrics.inc_status(reply.status);
     let header = Header::from_bytes("Content-Type", reply.content_type)
         .unwrap_or_else(|_| Header::from_bytes("Content-Type", "text/plain").unwrap());
     let response = Response::from_data(reply.body)
@@ -209,9 +269,22 @@ pub fn handle_request(mut request: Request, state: &AppState) {
     if let Err(error) = request.respond(response) {
         eprintln!("graphite-api: failed to send response: {error}");
     }
-    state
-        .metrics
-        .observe_request(started.elapsed().as_secs_f64());
+    state.metrics.observe_http(
+        method_name(&method),
+        route,
+        reply.status,
+        started.elapsed().as_secs_f64(),
+    );
+}
+
+fn method_name(method: &Method) -> &'static str {
+    match method {
+        Method::Get => "GET",
+        Method::Head => "HEAD",
+        Method::Post => "POST",
+        Method::Options => "OPTIONS",
+        _ => "other",
+    }
 }
 
 fn header_value(request: &Request, name: &str) -> Option<String> {
@@ -236,8 +309,11 @@ fn normalized_path(raw_path: &str) -> &str {
 fn route_name(path: &str) -> &'static str {
     match path {
         "/render" => "render",
-        "/metrics/find" => "metrics_find",
-        "/metrics/index.json" => "metrics_index",
+        "/metrics" | "/metrics/find" => "find",
+        "/metrics/expand" => "expand",
+        "/metrics/index.json" => "index",
+        "/version" => "version",
+        "/" => "root",
         _ => "other",
     }
 }
@@ -252,13 +328,19 @@ pub fn dispatch(path: &str, params: &QueryParams, state: &AppState) -> Reply {
                 Reply::text(503, "text/plain; charset=utf-8", "clickhouse unavailable\n")
             }
         }
-        "/metrics" => Reply::text(
+        "/metrics" if state.config.prometheus_addr.trim().is_empty() => Reply::text(
             200,
             "text/plain; version=0.0.4; charset=utf-8",
             state.metrics.render(),
         ),
-        "/metrics/find" => handle_find(params, state),
+        "/metrics" | "/metrics/find" => handle_find(params, state),
+        "/metrics/expand" => handle_expand(params, state),
         "/metrics/index.json" => handle_index(state),
+        "/version" => Reply::text(
+            200,
+            "text/plain; charset=utf-8",
+            format!("{}\n", env!("CARGO_PKG_VERSION")),
+        ),
         "/render" => handle_render(params, state),
         _ => Reply::error(404, "not found"),
     }
@@ -270,7 +352,11 @@ fn handle_find(params: &QueryParams, state: &AppState) -> Reply {
         None => return Reply::error(400, "missing required query parameter"),
     };
     let metadata = {
-        let mut evaluator = Evaluator::new(state.source.as_ref(), state.metrics.as_ref());
+        let mut evaluator = Evaluator::with_profile(
+            state.source.as_ref(),
+            state.metrics.as_ref(),
+            state.config.profile,
+        );
         match evaluator.metric_catalog() {
             Ok(catalog) => catalog.canonical_meta(),
             Err(error) => return Reply::error(503, error),
@@ -315,9 +401,40 @@ fn handle_find(params: &QueryParams, state: &AppState) -> Reply {
     }
 }
 
+fn handle_expand(params: &QueryParams, state: &AppState) -> Reply {
+    let queries = params.get_all("query");
+    if queries.is_empty() {
+        return Reply::error(400, "missing required query parameter");
+    }
+    let metadata = {
+        let mut evaluator = Evaluator::with_profile(
+            state.source.as_ref(),
+            state.metrics.as_ref(),
+            state.config.profile,
+        );
+        match evaluator.metric_catalog() {
+            Ok(catalog) => catalog.canonical_meta(),
+            Err(error) => return Reply::error(503, error),
+        }
+    };
+    let mut results: Vec<String> = Vec::new();
+    for query in queries {
+        for node in find_nodes(&metadata, query) {
+            if node.is_leaf {
+                results.push(node.path);
+            }
+        }
+    }
+    encode_json(200, &serde_json::json!({ "results": results }))
+}
+
 fn handle_index(state: &AppState) -> Reply {
     let metadata = {
-        let mut evaluator = Evaluator::new(state.source.as_ref(), state.metrics.as_ref());
+        let mut evaluator = Evaluator::with_profile(
+            state.source.as_ref(),
+            state.metrics.as_ref(),
+            state.config.profile,
+        );
         match evaluator.metric_catalog() {
             Ok(catalog) => catalog.canonical_meta(),
             Err(error) => return Reply::error(503, error),
@@ -346,10 +463,18 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
         Ok(value) => value,
         Err(error) => return Reply::error(400, error),
     };
-    let until = match resolve_time(until_expr, reference_now) {
+    let mut until = match resolve_time(until_expr, reference_now) {
         Ok(value) => value,
         Err(error) => return Reply::error(400, error),
     };
+    // Contract DROP-TIME-03: future-dated samples must never be visible
+    // through render queries, regardless of whether ingest stored them.
+    if until > reference_now {
+        until = reference_now;
+    }
+    if until <= from {
+        return encode_json(200, &Vec::<JsonSeries>::new());
+    }
     let max_data_points = match params.get("maxDataPoints") {
         Some(value) => match value.parse::<u64>() {
             Ok(parsed) => Some(parsed),
@@ -376,7 +501,11 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
         );
     }
 
-    let mut evaluator = Evaluator::new(state.source.as_ref(), state.metrics.as_ref());
+    let mut evaluator = Evaluator::with_profile(
+        state.source.as_ref(),
+        state.metrics.as_ref(),
+        state.config.profile,
+    );
     let mut all_series = Vec::new();
     for target in targets {
         match evaluator.evaluate(target, window) {
@@ -528,19 +657,51 @@ mod tests {
             user: "brownfield".into(),
             password: "brownfield-demo".into(),
             http_addr: "127.0.0.1:0".into(),
+            prometheus_addr: "127.0.0.1:0".into(),
             default_step_seconds: 60,
             max_range_seconds: 86_400,
+            profile: crate::config::ApiProfile::GraphiteWeb,
         };
         let metrics = Arc::new(ApiMetrics::new());
         let state = AppState::new(config, Arc::new(EmptySource), metrics);
         let params = QueryParams::default();
         assert_eq!(dispatch("/healthz", &params, &state).status, 200);
         assert_eq!(dispatch("/readyz", &params, &state).status, 200);
-        assert_eq!(dispatch("/metrics", &params, &state).status, 200);
+        // With a dedicated Prometheus listener configured, `/metrics` on the
+        // Graphite port is Graphite discovery and requires `query`.
+        assert_eq!(dispatch("/metrics", &params, &state).status, 400);
+        let metrics_query = QueryParams::parse("query=golden.*");
+        assert_eq!(dispatch("/metrics", &metrics_query, &state).status, 200);
+        assert_eq!(dispatch("/version", &params, &state).status, 200);
         assert_eq!(dispatch("/unknown", &params, &state).status, 404);
         assert_eq!(dispatch("/render", &params, &state).status, 400);
         let find = QueryParams::parse("query=golden.*");
         assert_eq!(dispatch("/metrics/find", &find, &state).status, 200);
         assert_eq!(dispatch("/metrics/index.json", &params, &state).status, 200);
+        assert_eq!(dispatch("/metrics/expand", &find, &state).status, 200);
+        let future = QueryParams::parse("target=golden.gauge.cpu&from=4000000000&until=4000000100");
+        let future_reply = dispatch("/render", &future, &state);
+        assert_eq!(future_reply.status, 200);
+        assert_eq!(String::from_utf8_lossy(&future_reply.body), "[]");
+        // Prometheus listener responses use the contract exposition format.
+        let (status, content_type, body) =
+            prometheus_reply("GET", "/metrics", state.metrics.as_ref());
+        assert_eq!(status, 200);
+        assert_eq!(content_type, "text/plain; version=0.0.4; charset=utf-8");
+        assert!(body.contains("brownfield_graphite_api_build_info"));
+        assert_eq!(
+            prometheus_reply("GET", "/healthz", state.metrics.as_ref()).0,
+            200
+        );
+        assert_eq!(
+            prometheus_reply("POST", "/metrics", state.metrics.as_ref()).0,
+            405
+        );
+        assert_eq!(route_name("/metrics"), "find");
+        assert_eq!(route_name("/metrics/find"), "find");
+        assert_eq!(route_name("/metrics/expand"), "expand");
+        assert_eq!(route_name("/metrics/index.json"), "index");
+        assert_eq!(route_name("/version"), "version");
+        assert_eq!(route_name("/"), "root");
     }
 }

@@ -145,8 +145,10 @@ fn build_state(clickhouse_url: &str) -> AppState {
         user: "brownfield".into(),
         password: "brownfield-demo".into(),
         http_addr: "127.0.0.1:0".into(),
+        prometheus_addr: "127.0.0.1:0".into(),
         default_step_seconds: 60,
         max_range_seconds: 31 * 24 * 60 * 60,
+        profile: graphite_api::config::ApiProfile::GraphiteWeb,
     };
     let metrics = Arc::new(ApiMetrics::new());
     let source = Arc::new(ClickHouseSource::new(config.clone(), metrics.clone()));
@@ -276,17 +278,58 @@ fn find_index_tags_and_prometheus_surface() {
     assert!(csv.starts_with("Target,"), "csv header: {csv}");
     assert!(csv.contains("cpu,20,24,28"), "csv values: {csv}");
 
-    let metrics = dispatch("/metrics", &QueryParams::default(), &state);
-    assert_eq!(metrics.status, 200);
-    let text = String::from_utf8(metrics.body).unwrap();
-    assert!(text.contains("brownfield_graphite_api_http_requests_total{route=\"render\"}"));
+    // `/metrics` on the Graphite port is discovery when PROMETHEUS_ADDR is
+    // configured; Prometheus exposition is served on the dedicated listener.
+    let metrics_missing = dispatch("/metrics", &QueryParams::default(), &state);
+    assert_eq!(metrics_missing.status, 400);
+    let metrics_found = dispatch(
+        "/metrics",
+        &QueryParams::parse("query=golden.gauge.*&format=json"),
+        &state,
+    );
+    assert_eq!(metrics_found.status, 200);
+    let metrics_names: Vec<serde_json::Value> =
+        serde_json::from_slice(&metrics_found.body).expect("metrics discovery json");
+    assert!(
+        metrics_names
+            .iter()
+            .any(|node| node["path"] == "golden.gauge.cpu")
+    );
+
+    let expand = dispatch(
+        "/metrics/expand",
+        &QueryParams::parse("query=golden.gauge.*"),
+        &state,
+    );
+    assert_eq!(expand.status, 200);
+    let expand_json: serde_json::Value = serde_json::from_slice(&expand.body).expect("expand json");
+    assert!(
+        expand_json["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "golden.gauge.cpu")
+    );
+
+    let text = state.metrics.as_ref().render();
     assert!(text.contains(
-        "brownfield_graphite_api_render_function_requests_total{function=\"seriesByTag\"}"
+        "brownfield_graphite_api_http_requests_total{method=\"GET\",route=\"render\",status=\"200\"}"
     ));
+    assert!(text.contains(
+        "brownfield_graphite_api_render_function_requests_total{function=\"seriesByTag\"} 1"
+    ));
+    assert!(
+        text.contains(
+            "brownfield_graphite_api_render_function_requests_total{function=\"other\"} 0"
+        )
+    );
+    assert!(text.contains("brownfield_graphite_api_query_errors_total{route=\"find\"} 0"));
     assert!(text.contains("brownfield_graphite_api_clickhouse_queries_total"));
     assert!(text.contains("brownfield_graphite_api_clickhouse_query_rows_total"));
     assert!(text.contains("brownfield_graphite_api_clickhouse_query_duration_seconds_count"));
-    assert!(text.contains("brownfield_graphite_api_build_info"));
+    assert!(
+        text.contains("brownfield_graphite_api_build_info{component=\"graphite-api\",version=\"")
+    );
 
     let health = dispatch("/readyz", &QueryParams::default(), &state);
     assert_eq!(health.status, 200);
@@ -321,7 +364,7 @@ fn spawn_api_server(state: Arc<AppState>) -> String {
 fn real_http_server_round_trip() {
     let (clickhouse_url, _log) = spawn_mock_clickhouse();
     let state = Arc::new(build_state(&clickhouse_url));
-    let api = spawn_api_server(state);
+    let api = spawn_api_server(state.clone());
 
     let health: String = ureq::get(&format!("{api}/healthz"))
         .call()
@@ -353,16 +396,39 @@ fn real_http_server_round_trip() {
         .collect();
     assert_eq!(values, vec![40.0, 48.0, 56.0]);
 
-    let metrics = ureq::get(&format!("{api}/metrics"))
+    // `/metrics` on the API port is Graphite discovery when PROMETHEUS_ADDR is set.
+    let missing_metrics = ureq::get(&format!("{api}/metrics")).call();
+    match missing_metrics {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, 400),
+        other => panic!("expected 400 for discovery without query, got {other:?}"),
+    }
+    let discovery = ureq::get(&format!("{api}/metrics?query=golden.gauge.*&format=json"))
         .call()
-        .expect("metrics")
+        .expect("metrics discovery")
         .into_string()
-        .expect("metrics body");
+        .expect("discovery body");
     assert!(
-        metrics.contains("brownfield_graphite_api_http_responses_total{status=\"200\"} 2"),
-        "status counter: {metrics}"
+        discovery.contains("golden.gauge.cpu"),
+        "discovery: {discovery}"
     );
-    assert!(metrics.contains("brownfield_graphite_api_http_request_duration_seconds_count 2"));
+
+    let metrics = state.metrics.as_ref().render();
+    assert!(
+        metrics.contains(
+            "brownfield_graphite_api_http_requests_total{method=\"GET\",route=\"render\",status=\"200\"} 1"
+        ),
+        "request counter: {metrics}"
+    );
+    assert!(
+        metrics.contains(
+            "brownfield_graphite_api_http_request_duration_seconds_count{method=\"GET\",route=\"render\"} 1"
+        ),
+        "duration histogram: {metrics}"
+    );
+    assert!(
+        metrics.contains("brownfield_graphite_api_query_errors_total{route=\"find\"} 1"),
+        "query errors: {metrics}"
+    );
 
     let missing = ureq::get(&format!("{api}/nope")).call();
     match missing {

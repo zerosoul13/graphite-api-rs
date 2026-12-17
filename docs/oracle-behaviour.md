@@ -3,20 +3,25 @@
 ## References used
 
 - Primary reference profile: Graphite-web / Whisper semantics as pinned by the
-  `graphite-rs-stack` conformance contract draft 0.1.0 (`DROP-API-*`,
-  `DROP-FN-*`, `DROP-TAG-*`, `DROP-VAL-01`).
-- Legacy profile: `brutasse/graphite-api` 1.1.3 — only referenced for the
-  documented `movingAverage` divergence, which this port does not implement as
-  a target-selectable mode.
+  `graphite-rs-stack` conformance contract 0.1.0 (approved 2026-12-17;
+  `DROP-API-*`, `DROP-FN-*`, `DROP-TAG-*`, `DROP-VAL-01`).
+- Legacy profile: `brutasse/graphite-api` 1.1.3 — used for the documented
+  `movingAverage` divergence, selected with `GRAPHITE_API_PROFILE=graphite-api`.
 - Stack golden fixtures: `fixtures/golden/signals.json` and
   `fixtures/golden/functions.json` (identical to `graphite-rs-stack`).
+- Shared metrics contract: `graphite-rs-stack/docs/metrics-contract.md`
+  section 3.4 (`brownfield_graphite_api_*`).
 
 ## Response and time behaviour
 
-- **Window membership** — lowercase bound exclusive, upper bound inclusive:
+- **Window membership** — lower bound exclusive, upper bound inclusive:
   `(from, until]`. A stored sample exactly at `from` is excluded; a sample at
   `until` is included. This matches Whisper's fetch intervals and
   `DROP-API-02`.
+- **Future clipping** — `until` is clamped to the reference wall-clock `now`
+  before evaluation; a window that begins after `now` returns an empty series
+  list. Future-dated samples are therefore never visible through render
+  (`DROP-TIME-03`), even if an ingest path accepted them.
 - **Grid** — timestamps are aligned to `step` (default 60 s). A series begins
   at the first bucket containing an in-window sample (leading empty steps are
   not emitted) and continues through `until`, with missing buckets rendered as
@@ -36,6 +41,12 @@
 - **CSV render** — `Target` header with timestamps from the first series, then
   `name,value,...` rows with empty cells for nulls and RFC-style quoting of
   names containing commas/quotes/newlines.
+- **Graphite `/metrics`** — Graphite metric discovery (`/metrics/find`
+  equivalent); without `query` it returns HTTP 400 with
+  `{"error":"missing required query parameter"}`. Prometheus exposition lives
+  only on the dedicated `PROMETHEUS_ADDR` listener (`/metrics`, `/health`,
+  `/healthz`). If `PROMETHEUS_ADDR` is set to the empty string (compatibility
+  mode for the first slice), `/metrics` on the Graphite port serves Prometheus.
 
 ## Function naming
 
@@ -54,10 +65,14 @@ Canonical names follow Graphite formatting:
 
 ## Deliberate deviations and limitations
 
-1. **Legacy `movingAverage` override** — not implemented. This port targets the
-   `graphite-web` profile (trailing window including the current step).
-2. **Legacy config files** — environment variables only; legacy graphite-api
-   YAML/Python configuration is not accepted.
+1. **Legacy `movingAverage` override** — implemented as a process-level profile
+   (`GRAPHITE_API_PROFILE=graphite-api`): the trailing two-point result is
+   shifted one step with a leading `null`, matching the pinned `graphite-api`
+   1.1.3 override in `DROP-FN-06`. The default profile is `graphite-web`.
+2. **Legacy config files** — environment variables only. Setting
+   `GRAPHITE_API_CONFIG` fails startup with a clear diagnostic naming the
+   supported environment variables; legacy graphite-api YAML/Python
+   configuration files are not parsed.
 3. **Tag canonicalization at read time** — raw stored names are normalized when
    queried; invalid tagged records are hidden. If two raw variants of the same
    canonical tagged series both exist in ClickHouse and share a timestamp, the
@@ -66,6 +81,10 @@ Canonical names follow Graphite formatting:
 4. **No response cache**, **no image/PNG rendering**, **no graphical
    functions**, and **no non-starter function catalog** beyond the table in
    the README.
-5. **Storage retention and future clipping** are not enforced here; ClickHouse
-   TTL is asynchronous (30 days in the demo schema), so effective 24-hour
-   retention/clipping belongs to the ingest/storage port.
+5. **Storage retention** (`DROP-STO-02`) is enforced by the ingest/storage
+   port at write time; the API serves whatever ClickHouse exposes inside the
+   requested non-future window. The demo ClickHouse TTL remains asynchronous
+   and is not relied on for the 24-hour effective window.
+6. **Prometheus metrics are not a drop-in compatibility surface** — they follow
+   the separate Brownfield metrics contract and are explicitly excluded from
+   the drop-in contract.

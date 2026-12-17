@@ -4,7 +4,9 @@
 Seeds the golden-signal fixtures and the draft starter-contract function
 signals into `graphite.metrics`, then checks a running `graphite-api` binary:
 
-- health/readiness and Prometheus metric surface
+- health/readiness, Graphite `/metrics` discovery, and the dedicated
+  Prometheus surface on `GRAPHITE_API_PROMETHEUS_URL` (`/metrics` on the
+  Graphite port is discovery, not Prometheus exposition)
 - `/metrics/index.json` and `/metrics/find` (JSON and msgpack)
 - all 12 functions in `fixtures/golden/functions.json`
 - the draft contract function set (combine, transforms, gaps, counter,
@@ -15,6 +17,7 @@ Environment variables:
   CLICKHOUSE_USER      default brownfield
   CLICKHOUSE_PASSWORD  default brownfield-demo
   GRAPHITE_API_URL     default http://127.0.0.1:8080
+  GRAPHITE_API_PROMETHEUS_URL  default http://127.0.0.1:9112
 """
 
 from __future__ import annotations
@@ -36,6 +39,9 @@ CLICKHOUSE_URL = os.environ.get("CLICKHOUSE_URL", "http://127.0.0.1:8123").rstri
 CLICKHOUSE_USER = os.environ.get("CLICKHOUSE_USER", "brownfield")
 CLICKHOUSE_PASSWORD = os.environ.get("CLICKHOUSE_PASSWORD", "brownfield-demo")
 API_URL = os.environ.get("GRAPHITE_API_URL", "http://127.0.0.1:8080").rstrip("/")
+PROMETHEUS_URL = os.environ.get(
+    "GRAPHITE_API_PROMETHEUS_URL", "http://127.0.0.1:9112"
+).rstrip("/")
 
 SCHEMA = """
 CREATE DATABASE IF NOT EXISTS graphite;
@@ -103,8 +109,13 @@ def insert_points(points: list[dict]) -> None:
     )
 
 
-def get(path: str, query: dict | None = None, timeout: float = 20.0) -> tuple[int, bytes, dict]:
-    url = API_URL + path
+def get(
+    path: str,
+    query: dict | list | None = None,
+    timeout: float = 20.0,
+    base_url: str | None = None,
+) -> tuple[int, bytes, dict]:
+    url = (base_url or API_URL) + path
     if query:
         url += "?" + urllib.parse.urlencode(query, safe="(),'*:")
     try:
@@ -442,21 +453,43 @@ def run() -> None:
     require(status == 400, f"range limit -> {status} {body!r}")
     print("PASS: error handling (400 for unsupported function and excessive range)")
 
+    # Graphite `/metrics` discovery must not be shadowed by Prometheus output.
     status, body, _ = get("/metrics")
+    require(status == 400, f"/metrics without query -> {status} {body[:200]!r}")
+    require(b"missing required query parameter" in body, f"/metrics error body: {body!r}")
+    query = urllib.parse.urlencode({"query": "golden.gauge.*", "format": "json"})
+    status, body, _ = get("/metrics?" + query)
+    require(status == 200, f"/metrics discovery -> {status} {body[:200]!r}")
+    require(b"golden.gauge.cpu" in body, "/metrics discovery missing golden.gauge.cpu")
+
+    # Dedicated Prometheus listener (PROMETHEUS_ADDR, contract port 9112).
+    status, body, _ = get("/healthz", base_url=PROMETHEUS_URL)
+    require(status == 200, f"Prometheus listener /healthz -> {status}")
+    status, body, _ = get("/metrics", base_url=PROMETHEUS_URL)
     text = body.decode("utf-8")
-    require(status == 200, f"/metrics -> {status}")
+    require(status == 200, f"Prometheus /metrics -> {status}")
     for needle in [
-        "brownfield_graphite_api_http_requests_total{route=\"render\"}",
-        "brownfield_graphite_api_http_responses_total{status=\"200\"}",
-        "brownfield_graphite_api_render_function_requests_total{function=\"sumSeries\"}",
+        'brownfield_graphite_api_http_requests_total{method="GET",route="render",status="200"}',
+        'brownfield_graphite_api_query_errors_total{route="render"}',
+        'brownfield_graphite_api_http_errors_total',
+        'brownfield_graphite_api_render_function_requests_total{function="sumSeries"}',
+        'brownfield_graphite_api_render_function_requests_total{function="other"}',
+        'brownfield_graphite_api_http_request_duration_seconds_count{method="GET",route="render"}',
         "brownfield_graphite_api_clickhouse_queries_total",
         "brownfield_graphite_api_clickhouse_query_rows_total",
+        "brownfield_graphite_api_clickhouse_query_errors_total",
         "brownfield_graphite_api_clickhouse_query_duration_seconds_count",
-        "brownfield_graphite_api_http_request_duration_seconds_count",
         "brownfield_graphite_api_build_info",
     ]:
-        require(needle in text, f"/metrics missing {needle}")
-    print("PASS: Prometheus /metrics surface")
+        require(needle in text, f"Prometheus /metrics missing {needle}")
+    require(
+        "brownfield_graphite_api_http_responses_total" not in text,
+        "obsolete http_responses_total metric still exported",
+    )
+    print(
+        "PASS: Prometheus /metrics surface on dedicated listener; "
+        "/metrics on Graphite port is discovery"
+    )
 
 
 if __name__ == "__main__":

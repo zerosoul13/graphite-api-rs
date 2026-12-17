@@ -41,13 +41,16 @@ jobs:
           CLICKHOUSE_USER: brownfield
           CLICKHOUSE_PASSWORD: brownfield-demo
           HTTP_ADDR: 127.0.0.1:8080
+          PROMETHEUS_ADDR: 127.0.0.1:9112
           GRAPHITE_API_URL: http://127.0.0.1:8080
+          GRAPHITE_API_PROMETHEUS_URL: http://127.0.0.1:9112
         run: |
           cargo build --bin graphite-api
           ./target/debug/graphite-api &
           ready=0
           for _ in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1; then
+            if curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:9112/healthz >/dev/null 2>&1; then
               ready=1
               break
             fi
@@ -58,6 +61,126 @@ jobs:
             exit 1
           fi
           python3 scripts/verify_live.py
+
+  conformance:
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: graphite-api-rs
+      - name: Checkout conformance suite
+        uses: actions/checkout@v4
+        with:
+          repository: zerosoul13/graphite-rs-stack
+          ref: main
+          path: graphite-rs-stack
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - name: Build Graphite API and stack interim ingest
+        run: |
+          cargo build --locked --release --bin graphite-api --manifest-path graphite-api-rs/Cargo.toml
+          cargo build --locked --release --bin brownfield-ingest --manifest-path graphite-rs-stack/Cargo.toml
+      - name: Create ClickHouse schema and start local services
+        env:
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DATABASE: graphite
+          CLICKHOUSE_TABLE: metrics
+        run: |
+          curl -fsS -H "X-ClickHouse-User: $CLICKHOUSE_USER" \
+            -H "X-ClickHouse-Key: $CLICKHOUSE_PASSWORD" "$CLICKHOUSE_URL/" \
+            --data-binary "CREATE TABLE IF NOT EXISTS graphite.metrics (metric String, value Float64, timestamp DateTime('UTC'), received_at DateTime64(3, 'UTC') DEFAULT now64(3)) ENGINE = ReplacingMergeTree(received_at) PARTITION BY toYYYYMM(timestamp) ORDER BY (metric, timestamp) TTL toDateTime(timestamp) + INTERVAL 30 DAY DELETE SETTINGS ttl_only_drop_parts = 1"
+          CARBON_ADDR=127.0.0.1:2003 UDP_ADDR=127.0.0.1:2003 HTTP_ADDR=127.0.0.1:9100 \
+            RETENTION_SECONDS=86400 FUTURE_SKEW_SECONDS=300 \
+            ./graphite-rs-stack/target/release/brownfield-ingest &
+          HTTP_ADDR=127.0.0.1:8080 PROMETHEUS_ADDR=127.0.0.1:9112 \
+            ./graphite-api-rs/target/release/graphite-api &
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:9100/readyz >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:9112/healthz >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "local stack services did not become ready" >&2
+            exit 1
+          fi
+      - name: Run golden-signal conformance
+        env:
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.getcwd()) / "graphite-rs-stack"
+          target = {
+              "schema": 1,
+              "name": "graphite-api-rs-ci",
+              "description": "graphite-api-rs CI: local API + stack interim ingest + ClickHouse",
+              "profile": "graphite-web",
+              "oracles": {"expected": "reference-graphite", "clickhouse": "26.3.78.119"},
+              "capabilities": ["ingest.plaintext", "render", "tags", "storage"],
+              "root": str(root),
+              "carbon": {"plaintext": {"host": "127.0.0.1", "port": 2003}},
+              "render": {
+                  "url": "http://127.0.0.1:8080/render",
+                  "probe_url": "http://127.0.0.1:8080/readyz",
+                  "style": "graphite",
+              },
+              "storage": {
+                  "type": "clickhouse-http",
+                  "url": "http://127.0.0.1:8123",
+                  "database": "graphite",
+                  "user_env": "CLICKHOUSE_USER",
+                  "password_env": "CLICKHOUSE_PASSWORD",
+                  "queries": {
+                      "metric_points": {
+                          "sql": "SELECT toUnixTimestamp(timestamp) AS ts, value FROM graphite.metrics FINAL WHERE metric = {metric:String} AND timestamp >= toDateTime({from:UInt64}) AND timestamp <= toDateTime({until:UInt64}) ORDER BY timestamp",
+                          "timestamp_field": "ts",
+                          "value_field": "value",
+                      }
+                  },
+                  "timeout_seconds": 10,
+              },
+              "settle_seconds": 1.0,
+              "poll_timeout_seconds": 12.0,
+              "timebase": {"alignment_seconds": 600, "lookback_seconds": 7200},
+          }
+          pathlib.Path("/tmp/graphite-api-rs-target.json").write_text(json.dumps(target))
+          PY
+          cd graphite-rs-stack
+          python3 -m conformance run \
+            --target /tmp/graphite-api-rs-target.json \
+            --no-lifecycle \
+            --report reports/graphite-api-rs-ci.json
+      - name: Upload conformance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graphite-api-rs-conformance-report
+          path: graphite-rs-stack/reports/graphite-api-rs-ci.json
+          if-no-files-found: warn
 
   lean:
     runs-on: ubuntu-latest
