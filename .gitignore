@@ -2,3 +2,8 @@
 .env
 .env.*
 /proofs/lean/.lake
+__pycache__/
+*.pyc
+.venv-oracle/
+bench/results/gate.json
+bench/results/gate.md

@@ -1,0 +1,110 @@
+name: Performance
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: Repeats per benchmark scenario
+        default: "3"
+        required: false
+      soak_seconds:
+        description: Sustained soak duration in seconds
+        default: "180"
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: graphite-api-rs-performance-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Full benchmark, soak, and regression gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CLICKHOUSE_URL: http://127.0.0.1:8123
+      CLICKHOUSE_USER: brownfield
+      CLICKHOUSE_PASSWORD: brownfield-demo
+      GRAPHITE_WEB_PYTHON: ${{ github.workspace }}/.venv-oracle/bin/python
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.3.78.119
+        ports:
+          - 8123:8123
+        env:
+          CLICKHOUSE_DB: graphite
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        options: >-
+          --health-cmd "clickhouse-client --user brownfield --password brownfield-demo --query 'SELECT 1'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: Install pinned graphite-web 1.1.10 oracle
+        run: |
+          python3 -m venv .venv-oracle
+          .venv-oracle/bin/pip install --quiet --upgrade pip
+          .venv-oracle/bin/pip install --quiet "Django==2.2.28" "whisper==1.1.10" "graphite-web==1.1.10"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - name: Build subject
+        run: cargo build --release --locked --bin graphite-api
+      - name: Run short gate
+        run: |
+          set -euo pipefail
+          python3 bench/bench.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --report bench/results/gate.json \
+            --markdown bench/results/gate.md
+      - name: Run full benchmark and baseline gate
+        run: |
+          set -euo pipefail
+          python3 bench/loadtest.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --runs "${{ inputs.runs || '3' }}" \
+            --baseline bench/results/baseline.json \
+            --gate
+      - name: Run soak (sustained load, retention, restart)
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 bench/soak.py \
+            --clickhouse-url http://127.0.0.1:8123 \
+            --duration "${{ inputs.soak_seconds || '180' }}"
+      - name: Publish reports to job summary
+        if: always()
+        run: |
+          {
+            echo "## graphite-api-rs performance"
+            for f in bench/results/latest.md bench/results/soak-latest.md bench/results/gate.md; do
+              if [ -f "$f" ]; then
+                echo
+                cat "$f"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-reports
+          path: |
+            bench/results/latest.json
+            bench/results/latest.md
+            bench/results/soak-latest.json
+            bench/results/soak-latest.md
+            bench/results/gate.json
+            bench/results/gate.md
+          if-no-files-found: warn

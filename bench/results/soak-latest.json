@@ -1,0 +1,775 @@
+{
+  "schema": 1,
+  "kind": "graphite-api-rs-soak",
+  "generated_at": "2026-12-17T22:46:44+00:00",
+  "passed": true,
+  "environment": {
+    "generated_at": "2026-12-17T22:43:33+00:00",
+    "os": {
+      "system": "Linux",
+      "kernel": "6.18.58.1-microsoft-standard-WSL2",
+      "machine": "x86_64",
+      "cpu_model": "AMD Ryzen 7 5700G with Radeon Graphics",
+      "cpu_count": 16,
+      "loadavg_start": [
+        1.53076171875,
+        1.67041015625,
+        1.3466796875
+      ]
+    },
+    "python": "3.13.5",
+    "server_cpus": [
+      0,
+      1
+    ],
+    "load_cpus": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "git": {
+      "commit": "21b3723d20658c5fb3b8cbecce3cd4da92d1469b",
+      "branch": "feat/bench-soak-gates",
+      "dirty": false,
+      "describe": "21b3723"
+    },
+    "subject": {
+      "path": "/paperclip/instances/default/workspaces/c01ecea1-8a9a-4bd7-88e1-8ff1c9a32ca7/graphite-api-rs/target/release/graphite-api",
+      "sha256": "4de61e19e32a9ae770cd3df88bfa0cbdbb1fcd05303d9dddf3883513b3b11ef6"
+    },
+    "clickhouse": {
+      "url": "http://127.0.0.1:18125",
+      "database": "graphite_bench_soak",
+      "version": "27.1.1.490",
+      "settings": {
+        "async_insert": "1",
+        "log_queries": "1",
+        "max_execution_time": "0",
+        "max_memory_usage": "4000000000",
+        "max_threads": "auto(16)",
+        "readonly": "0"
+      },
+      "query_log": true
+    }
+  },
+  "dataset": {
+    "series": 66,
+    "slots_per_series": 360,
+    "step_seconds": 60,
+    "rows": 22594,
+    "anchor": 1797543600,
+    "from": 1797522000,
+    "until": 1797543600,
+    "now": 1797547413,
+    "stale_timestamp": 1797453600,
+    "future_timestamp": 1797549213
+  },
+  "config": {
+    "duration_seconds": 180.0,
+    "rate_req_s": 40.0,
+    "concurrency": 4,
+    "post_restart_seconds": 10.0,
+    "sample_interval_seconds": 5.0,
+    "stop_timeout_seconds": 10.0,
+    "budgets": {
+      "duration_seconds": 180.0,
+      "rate_req_s": 40.0,
+      "concurrency": 4,
+      "post_restart_seconds": 10.0,
+      "sample_interval_seconds": 5.0,
+      "stop_timeout_seconds": 10.0,
+      "max_peak_rss_mb": 128.0,
+      "max_rss_growth_mb": 32.0,
+      "max_sustained_p95_ms": 500.0,
+      "max_query_errors": 0,
+      "max_http_errors": 0
+    }
+  },
+  "phases": {
+    "sustained": {
+      "name": "sustained",
+      "planned_requests": 7200,
+      "completed_requests": 7200,
+      "failed_requests": 0,
+      "errors": [],
+      "shape_errors": [],
+      "duration_seconds": 180.0,
+      "elapsed_wall_seconds": 179.984,
+      "offered_rate_req_s": 40.0,
+      "achieved_rate_req_s": 40.003,
+      "concurrency": 4,
+      "latency_ms": {
+        "count": 7200,
+        "mean": 9.601345799158784,
+        "p50": 8.522,
+        "p95": 12.573,
+        "p99": 14.887,
+        "min": 7.074024000758072,
+        "max": 105.82233899913263
+      },
+      "schedule_lag_ms": {
+        "count": 7200,
+        "mean": 0.08810584026125273,
+        "p50": 0.086,
+        "p95": 0.1,
+        "p99": 0.11,
+        "min": 0.03114200080744922,
+        "max": 6.132766000519041
+      },
+      "cpu_seconds": 8.86,
+      "cpu_ms_per_request": 1.2306,
+      "rss": {
+        "baseline_mb": 4.67,
+        "final_mb": 4.94,
+        "peak_mb": 4.96,
+        "growth_mb": 0.27,
+        "samples": [
+          {
+            "elapsed_s": 0.0,
+            "rss_mb": 4.67
+          },
+          {
+            "elapsed_s": 5.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 10.0,
+            "rss_mb": 4.92
+          },
+          {
+            "elapsed_s": 15.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 20.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 25.0,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 30.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 35.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 40.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 45.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 50.0,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 55.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 60.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 65.0,
+            "rss_mb": 4.94
+          },
+          {
+            "elapsed_s": 70.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 75.0,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 80.01,
+            "rss_mb": 4.96
+          },
+          {
+            "elapsed_s": 85.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 90.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 95.01,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 100.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 105.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 110.01,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 115.01,
+            "rss_mb": 4.94
+          },
+          {
+            "elapsed_s": 120.01,
+            "rss_mb": 4.94
+          },
+          {
+            "elapsed_s": 125.01,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 130.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 135.01,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 140.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 145.01,
+            "rss_mb": 4.94
+          },
+          {
+            "elapsed_s": 150.01,
+            "rss_mb": 4.94
+          },
+          {
+            "elapsed_s": 155.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 160.01,
+            "rss_mb": 4.95
+          },
+          {
+            "elapsed_s": 165.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 170.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 175.01,
+            "rss_mb": 4.93
+          },
+          {
+            "elapsed_s": 179.98,
+            "rss_mb": 4.94
+          }
+        ]
+      },
+      "prometheus": {
+        "deltas": {
+          "clickhouse_queries": 15200,
+          "clickhouse_query_errors": 0,
+          "http_requests": 7200,
+          "http_errors": 0,
+          "query_errors": 0
+        },
+        "clickhouse_query_histogram": {
+          "count": 15200,
+          "sum_seconds": 59.964602,
+          "mean_ms": 3.9450396052631582,
+          "p50_ms": 2.747451377340756,
+          "p95_ms": 7.250554323725056,
+          "p99_ms": 9.497413155949742
+        }
+      }
+    },
+    "retention": {
+      "passed": true,
+      "probes": [
+        {
+          "name": "active_in_window",
+          "passed": true,
+          "expected": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            },
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "actual": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            },
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "detail": "ok"
+        },
+        {
+          "name": "from_is_exclusive",
+          "passed": true,
+          "expected": [
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "actual": [
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "detail": "ok"
+        },
+        {
+          "name": "until_is_inclusive",
+          "passed": true,
+          "expected": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            }
+          ],
+          "actual": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            }
+          ],
+          "detail": "ok"
+        },
+        {
+          "name": "stale_point_outside_active_window",
+          "passed": true,
+          "status": 200,
+          "detail": "stale 25h-old point not visible in active 6h window"
+        },
+        {
+          "name": "future_point_clipped",
+          "passed": true,
+          "status": 200,
+          "detail": "future-dated point hidden by render future clipping"
+        },
+        {
+          "name": "range_cap_rejected",
+          "passed": true,
+          "status": 400,
+          "detail": "request exceeding MAX_RANGE_SECONDS rejected with 400"
+        }
+      ]
+    },
+    "restart": {
+      "stop": {
+        "already_exited": false,
+        "returncode": -15,
+        "exit_zero": false
+      },
+      "stop_seconds": 0.001,
+      "stats_before": {
+        "rows": 22594,
+        "unique_pairs": 22594,
+        "value_sum": 22850427.0,
+        "min_timestamp": 1797453600,
+        "max_timestamp": 1797549213
+      },
+      "stats_during_stop": {
+        "rows": 22594,
+        "unique_pairs": 22594,
+        "value_sum": 22850427.0,
+        "min_timestamp": 1797453600,
+        "max_timestamp": 1797549213
+      },
+      "stats_unchanged_while_stopped": true,
+      "ready_seconds": 0.154,
+      "responses_unchanged": true,
+      "canonical_comparisons": {
+        "raw": {
+          "matched": true,
+          "oracle_series": 1,
+          "subject_series": 1,
+          "points_compared": 360,
+          "max_abs_diff": 0.0,
+          "differences": []
+        },
+        "sumSeries": {
+          "matched": true,
+          "oracle_series": 1,
+          "subject_series": 1,
+          "points_compared": 360,
+          "max_abs_diff": 0.0,
+          "differences": []
+        },
+        "movingAverage": {
+          "matched": true,
+          "oracle_series": 1,
+          "subject_series": 1,
+          "points_compared": 360,
+          "max_abs_diff": 0.0,
+          "differences": []
+        },
+        "seriesByTag": {
+          "matched": true,
+          "oracle_series": 2,
+          "subject_series": 2,
+          "points_compared": 720,
+          "max_abs_diff": 0.0,
+          "differences": []
+        }
+      },
+      "retention": {
+        "passed": true,
+        "probes": [
+          {
+            "name": "active_in_window",
+            "passed": true,
+            "expected": [
+              {
+                "timestamp": 1797543540,
+                "value": 100.0
+              },
+              {
+                "timestamp": 1797543600,
+                "value": 200.0
+              }
+            ],
+            "actual": [
+              {
+                "timestamp": 1797543540,
+                "value": 100.0
+              },
+              {
+                "timestamp": 1797543600,
+                "value": 200.0
+              }
+            ],
+            "detail": "ok"
+          },
+          {
+            "name": "from_is_exclusive",
+            "passed": true,
+            "expected": [
+              {
+                "timestamp": 1797543600,
+                "value": 200.0
+              }
+            ],
+            "actual": [
+              {
+                "timestamp": 1797543600,
+                "value": 200.0
+              }
+            ],
+            "detail": "ok"
+          },
+          {
+            "name": "until_is_inclusive",
+            "passed": true,
+            "expected": [
+              {
+                "timestamp": 1797543540,
+                "value": 100.0
+              }
+            ],
+            "actual": [
+              {
+                "timestamp": 1797543540,
+                "value": 100.0
+              }
+            ],
+            "detail": "ok"
+          },
+          {
+            "name": "stale_point_outside_active_window",
+            "passed": true,
+            "status": 200,
+            "detail": "stale 25h-old point not visible in active 6h window"
+          },
+          {
+            "name": "future_point_clipped",
+            "passed": true,
+            "status": 200,
+            "detail": "future-dated point hidden by render future clipping"
+          },
+          {
+            "name": "range_cap_rejected",
+            "passed": true,
+            "status": 400,
+            "detail": "request exceeding MAX_RANGE_SECONDS rejected with 400"
+          }
+        ]
+      },
+      "post_restart_load": {
+        "name": "post_restart",
+        "planned_requests": 400,
+        "completed_requests": 400,
+        "failed_requests": 0,
+        "errors": [],
+        "shape_errors": [],
+        "duration_seconds": 10.0,
+        "elapsed_wall_seconds": 9.984,
+        "offered_rate_req_s": 40.0,
+        "achieved_rate_req_s": 40.066,
+        "concurrency": 4,
+        "latency_ms": {
+          "count": 400,
+          "mean": 9.590930615095203,
+          "p50": 8.617,
+          "p95": 12.462,
+          "p99": 14.989,
+          "min": 7.4155450020043645,
+          "max": 19.460580002487404
+        },
+        "schedule_lag_ms": {
+          "count": 400,
+          "mean": 0.08663124403938127,
+          "p50": 0.086,
+          "p95": 0.1,
+          "p99": 0.108,
+          "min": 0.0438799979747273,
+          "max": 0.1277289993595332
+        },
+        "cpu_seconds": 0.46,
+        "cpu_ms_per_request": 1.15,
+        "rss": {
+          "baseline_mb": 4.53,
+          "final_mb": 4.89,
+          "peak_mb": 4.89,
+          "growth_mb": 0.36,
+          "samples": [
+            {
+              "elapsed_s": 0.0,
+              "rss_mb": 4.53
+            },
+            {
+              "elapsed_s": 5.0,
+              "rss_mb": 4.89
+            },
+            {
+              "elapsed_s": 9.98,
+              "rss_mb": 4.89
+            }
+          ]
+        },
+        "prometheus": {
+          "deltas": {
+            "clickhouse_queries": 844,
+            "clickhouse_query_errors": 0,
+            "http_requests": 400,
+            "http_errors": 0,
+            "query_errors": 0
+          },
+          "clickhouse_query_histogram": {
+            "count": 844,
+            "sum_seconds": 3.353853,
+            "mean_ms": 3.973759478672986,
+            "p50_ms": 2.7799736495388676,
+            "p95_ms": 7.517647058823527,
+            "p99_ms": 9.503529411764703
+          }
+        }
+      },
+      "stats_after": {
+        "rows": 22594,
+        "unique_pairs": 22594,
+        "value_sum": 22850427.0,
+        "min_timestamp": 1797453600,
+        "max_timestamp": 1797549213
+      },
+      "stats_unchanged_after": true
+    },
+    "retention_after_restart": {
+      "passed": true,
+      "probes": [
+        {
+          "name": "active_in_window",
+          "passed": true,
+          "expected": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            },
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "actual": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            },
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "detail": "ok"
+        },
+        {
+          "name": "from_is_exclusive",
+          "passed": true,
+          "expected": [
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "actual": [
+            {
+              "timestamp": 1797543600,
+              "value": 200.0
+            }
+          ],
+          "detail": "ok"
+        },
+        {
+          "name": "until_is_inclusive",
+          "passed": true,
+          "expected": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            }
+          ],
+          "actual": [
+            {
+              "timestamp": 1797543540,
+              "value": 100.0
+            }
+          ],
+          "detail": "ok"
+        },
+        {
+          "name": "stale_point_outside_active_window",
+          "passed": true,
+          "status": 200,
+          "detail": "stale 25h-old point not visible in active 6h window"
+        },
+        {
+          "name": "future_point_clipped",
+          "passed": true,
+          "status": 200,
+          "detail": "future-dated point hidden by render future clipping"
+        },
+        {
+          "name": "range_cap_rejected",
+          "passed": true,
+          "status": 400,
+          "detail": "request exceeding MAX_RANGE_SECONDS rejected with 400"
+        }
+      ]
+    }
+  },
+  "assertions": [
+    {
+      "name": "sustained_all_completed",
+      "passed": true,
+      "detail": "7200/7200 requests completed"
+    },
+    {
+      "name": "sustained_zero_request_errors",
+      "passed": true,
+      "detail": "0 failed requests"
+    },
+    {
+      "name": "sustained_response_shapes",
+      "passed": true,
+      "detail": "0 shape errors"
+    },
+    {
+      "name": "sustained_clickhouse_errors",
+      "passed": true,
+      "detail": "0 ClickHouse query errors"
+    },
+    {
+      "name": "sustained_http_errors",
+      "passed": true,
+      "detail": "0 HTTP errors counter delta"
+    },
+    {
+      "name": "sustained_counters_match_requests",
+      "passed": true,
+      "detail": "http_requests delta=7200 completed=7200"
+    },
+    {
+      "name": "sustained_latency_budget",
+      "passed": true,
+      "detail": "p95=12.573 ms <= 500.0 ms"
+    },
+    {
+      "name": "peak_rss_budget",
+      "passed": true,
+      "detail": "peak=4.96 MB <= 128.0 MB"
+    },
+    {
+      "name": "rss_growth_budget",
+      "passed": true,
+      "detail": "growth=0.27 MB <= +/-32.0 MB"
+    },
+    {
+      "name": "retention_probes_before_restart",
+      "passed": true,
+      "detail": "6/6 probes passed"
+    },
+    {
+      "name": "retention_probes_after_restart",
+      "passed": true,
+      "detail": "6/6 probes passed"
+    },
+    {
+      "name": "process_stopped",
+      "passed": true,
+      "detail": "returncode=-15, killed=False"
+    },
+    {
+      "name": "data_unchanged_while_stopped",
+      "passed": true,
+      "detail": "before={'rows': 22594, 'unique_pairs': 22594, 'value_sum': 22850427.0, 'min_timestamp': 1797453600, 'max_timestamp': 1797549213}, during={'rows': 22594, 'unique_pairs': 22594, 'value_sum': 22850427.0, 'min_timestamp': 1797453600, 'max_timestamp': 1797549213}"
+    },
+    {
+      "name": "responses_unchanged_across_restart",
+      "passed": true,
+      "detail": "canonical probe responses identical"
+    },
+    {
+      "name": "post_restart_all_completed",
+      "passed": true,
+      "detail": "400/400 completed, 0 failed, 0 shape errors"
+    },
+    {
+      "name": "post_restart_clickhouse_errors",
+      "passed": true,
+      "detail": "0 ClickHouse query errors"
+    },
+    {
+      "name": "data_unchanged_after_soak",
+      "passed": true,
+      "detail": "before={'rows': 22594, 'unique_pairs': 22594, 'value_sum': 22850427.0, 'min_timestamp': 1797453600, 'max_timestamp': 1797549213}, after={'rows': 22594, 'unique_pairs': 22594, 'value_sum': 22850427.0, 'min_timestamp': 1797453600, 'max_timestamp': 1797549213}"
+    }
+  ]
+}

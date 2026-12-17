@@ -218,9 +218,89 @@ Rust implementation refines the model. That implementation-refinement proof is p
 ### CI
 
 `.github/workflows/ci.yml` runs formatting, clippy, unit + integration tests,
-the live ClickHouse verification (ClickHouse service container), and
-`lake build` for the Lean proofs. Golden-signal parity is gated by
-`graphite-rs-stack`'s `rust-compose` CI job against `targets/graphite-rs-stack.json`.
+the live ClickHouse verification (ClickHouse service container), the short
+query/render performance gate (`bench/bench.py`, against the pinned graphite-web
+1.1.10 oracle), and `lake build` for the Lean proofs. Golden-signal parity is
+gated by `graphite-rs-stack`'s `rust-compose` CI job against
+`targets/graphite-rs-stack.json`. The weekly/manual
+`.github/workflows/bench.yml` runs the full benchmark, baseline regression
+gate, and soak; see [Performance and soak](#performance-and-soak) and
+[`bench/README.md`](bench/README.md).
+
+## Performance and soak
+
+Performance claims for `graphite-api-rs` are measured by the reproducible harness in
+[`bench/`](bench/README.md) against the pinned upstream oracle: **graphite-web 1.1.10**
+(`6d5d845303eba9d1a2feeec58176420543374991`) reading Whisper 1.1.10 files (`60s:24h`
+archive). The subject is the `graphite-api-rs` release binary reading ClickHouse.
+Response parity is verified before measurement; the 18 measured render queries cover raw
+passthrough plus `alias`, `aliasByNode`, `scale`, `offset`, `sumSeries`, `averageSeries`,
+`maxSeries`, `minSeries`, `diffSeries`, `keepLastValue`, `transformNull`, `derivative`,
+`nonNegativeDerivative`, `divideSeries`, `movingAverage`, `summarize`, and `seriesByTag`.
+
+Published run (2026-12-17, commit `0c5d6d0`, AMD Ryzen 7 5700G, 16 CPUs, kernel
+6.18.58.1-microsoft-standard-WSL2, shared sandbox VM; 3 alternating repeats pinned to 2
+CPUs; deterministic 63-series × 360-slot / 6-hour dataset = 22,590 points; Graphite-web
+caches disabled; ClickHouse 27.1.1.490 with `system.query_log` enabled; 25 sequential
+latency iterations and 1.5 s × 4 closed-loop clients per function per server per repeat).
+Values are medians; min–max ranges, CPU per request, loaded p95, and per-run evidence are in
+[`bench/results/latest.md`](bench/results/latest.md) and
+[`bench/results/latest.json`](bench/results/latest.json). All 18 queries matched the oracle
+exactly (`max_abs_diff=0.0`).
+
+| Function | Oracle p50 / p95 ms | Subject p50 / p95 ms | Oracle req/s | Subject req/s | Subject CH query p50 / p95 ms |
+| --- | --- | --- | --- | --- | --- |
+| `raw` | 4.68 / 5.68 | 7.67 / 8.53 | 240.74 | 133.05 | 3.00 / 4.00 |
+| `alias` | 5.20 / 5.96 | 7.70 / 8.65 | 203.91 | 131.78 | 3.00 / 4.00 |
+| `aliasByNode` | 5.26 / 6.26 | 7.76 / 9.02 | 201.33 | 132.10 | 3.00 / 4.00 |
+| `scale` | 5.94 / 7.17 | 7.62 / 9.47 | 195.27 | 131.36 | 3.00 / 4.00 |
+| `offset` | 5.34 / 6.14 | 7.70 / 8.71 | 201.43 | 130.40 | 3.00 / 4.00 |
+| `sumSeries` | 34.67 / 36.47 | 11.08 / 14.20 | 28.84 | 89.34 | 4.00 / 5.00 |
+| `averageSeries` | 34.85 / 37.13 | 11.76 / 13.94 | 28.61 | 92.24 | 4.00 / 5.00 |
+| `maxSeries` | 35.12 / 39.62 | 11.37 / 13.04 | 27.83 | 89.80 | 4.00 / 5.00 |
+| `minSeries` | 35.07 / 36.90 | 11.05 / 13.81 | 28.41 | 91.28 | 4.00 / 5.00 |
+| `diffSeries` | 8.17 / 9.62 | 11.36 / 13.67 | 123.00 | 88.86 | 3.00 / 4.00 |
+| `keepLastValue` | 5.53 / 6.29 | 7.19 / 8.94 | 205.84 | 139.17 | 3.00 / 4.00 |
+| `transformNull` | 5.89 / 7.19 | 7.38 / 9.00 | 198.51 | 141.41 | 3.00 / 3.00 |
+| `derivative` | 5.10 / 6.41 | 7.78 / 8.89 | 213.85 | 130.77 | 3.00 / 4.00 |
+| `nonNegativeDerivative` | 5.07 / 6.22 | 7.85 / 8.55 | 210.64 | 132.57 | 3.00 / 4.00 |
+| `divideSeries` | 7.85 / 9.24 | 11.52 / 13.24 | 129.68 | 89.86 | 3.00 / 3.00 |
+| `movingAverage` | 7.92 / 8.94 | 7.76 / 9.41 | 129.49 | 131.56 | 3.00 / 3.00 |
+| `summarize` | 5.49 / 6.29 | 7.71 / 8.75 | 195.46 | 132.76 | 3.00 / 4.00 |
+| `seriesByTag` | 7.42 / 8.09 | 7.73 / 8.53 | 177.63 | 133.75 | 3.00 / 3.00 |
+
+Peak RSS was 58.75 MB for the Graphite-web oracle process and 5.38 MB for the
+`graphite-api-rs` process. Wildcard 20-series aggregations are faster on the Rust subject
+(`sumSeries` p95 14.20 ms vs 36.47 ms; 89.34 vs 28.84 req/s) because Graphite-web fetches
+and processes 20 Whisper files in Python, while simple single-series queries are faster on
+Graphite-web (`raw` p50 4.68 ms vs 7.67 ms; 240.74 vs 133.05 req/s) because every subject
+render issues a ClickHouse metadata SELECT plus a data SELECT over HTTP and `tiny_http`
+serves one request at a time. ClickHouse SELECT p50/p95 was 3–4 / 3–5 ms across all
+functions.
+
+Soak (2026-12-17, commit `21b3723`, 180 s at 40 req/s = 7,200 requests + 400
+post-restart requests, all 18 queries mixed): **PASS — 17/17 assertions** — zero failed
+requests, zero ClickHouse query errors, sustained p95 12.57 ms, peak RSS 4.96 MB (0.27 MB
+growth), 15,200 ClickHouse queries with zero errors; all six retention/window probes
+passed before and after restart (`from` exclusive / `until` inclusive, stale 25h-old point
+outside the active window, future clipping, `MAX_RANGE_SECONDS` rejection); SIGTERM stop
+exit `-15` left 22,594 ClickHouse rows unchanged, restart became ready in 0.15 s with
+identical canonical responses, and the post-restart phase passed at p95 12.46 ms. See
+[`bench/results/soak-latest.md`](bench/results/soak-latest.md).
+
+**Caveats:** the oracle renders from local Whisper files inside the Python process and the
+subject from ClickHouse over HTTP, so latency/throughput/CPU compare complete render paths
+over different storage engines; ClickHouse query latency is subject-only (not a
+Python-vs-Rust storage comparison). Graphite-web's dev server is threaded while
+`graphite-api-rs` is single-threaded. Effective 24h ingest retention is owned by ingest
+(verified by the go-carbon-rs soak, BRO-19 counterpart); the API is read-only and its soak
+covers query-time window/future-clipping/range bounds. `graphite-api-rs` has no custom
+SIGTERM handler, so the soak records termination by signal and verifies clean restart; the
+import-only Cairo stub covers graphite-web's unused image renderer on hosts without Cairo.
+The full benchmark, baseline regression gate, and soak are wired into the weekly/manual
+`bench.yml` workflow and PRs run the short `performance-gate` job; hosted-runner calibration
+and CLI `--profile graphite-api` legacy-oracle benchmarking remain pending. Numbers are
+evidence for the recorded shared host, not a production SLA.
 
 ## Stack integration (`graphite-rs-stack`)
 
