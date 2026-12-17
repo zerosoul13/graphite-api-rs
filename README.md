@@ -297,3 +297,13 @@ exists yet, so every row is **Tested (proof pending)**, **Partial**, or **Out of
    unavailable; validation here ran the binary and stack interim ingest against
    a real local ClickHouse instance, plus the full `graphite-rs-stack`
    conformance suite with a no-lifecycle local target.
+
+## Releasing
+
+Component tags (`vMAJOR.MINOR.PATCH`) are gated by the shared
+[release gate checklist](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/release-gate.md)
+and reusable workflow: `.github/workflows/release.yml` calls
+`graphite-rs-stack/.github/workflows/component-release.yml`, which verifies
+version/CHANGELOG/stack-pin consistency and runs every proof-bar gate before
+publishing release notes (with provenance and known gaps), binaries, SBOM and
+the container image. See [CHANGELOG.md](CHANGELOG.md) for the release history.
