@@ -1,7 +1,7 @@
 # Proof status by contract clause (graphite-api-rs)
 
 One row per normative clause of the approved stack
-[drop-in contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md),
+[drop-in contract v0.2.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md),
 with clauses owned by another component marked **Out of scope** and linked to
 the contract ownership rules. Status vocabulary is the shared README Proof Wall
 vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of scope**).
@@ -40,6 +40,7 @@ contract clause or behavioural evidence change.
 | `DROP-ING-03` | Pickle protocol 2 ingestion. | none (out of scope for this component) | none | none | Owned by go-carbon-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 | `DROP-STO-01` | Raw ClickHouse rows and duplicate collapse. | none (out of scope for this component) | none | none | Storage assertions owned by the ingest/go-carbon path — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities); [go-carbon-rs README](https://github.com/zerosoul13/go-carbon-rs/blob/main/README.md). | **Out of scope** |
 | `DROP-STO-02` | Effective retention compatibility. | none (out of scope for this component) | none | none | Enforced by ingest — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities); [go-carbon-rs README](https://github.com/zerosoul13/go-carbon-rs/blob/main/README.md). | **Out of scope** |
+| `DROP-STO-03` | Storage aggregation and rollup equivalence. | none (out of scope for this component) | none | none | Materialized rollups are produced by ingest in [go-carbon-rs](https://github.com/zerosoul13/go-carbon-rs/blob/main/README.md) and query-time views must match those values — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 | `DROP-CFG-01` | Reference go-carbon configuration accepted. | none (out of scope for this component) | none | none | Owned by go-carbon-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 | `DROP-CFG-02` | Unsupported go-carbon configuration rejected. | none (out of scope for this component) | none | none | Owned by go-carbon-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 
