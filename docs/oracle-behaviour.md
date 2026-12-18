@@ -44,8 +44,47 @@
   canonical tags.
 - **Msgpack render** — array of maps with `name`, `pathExpression`, `start`,
   `end`, `step`, `values`, `tags`.
-- **Msgpack find** — array of maps with `path`, `is_leaf`, and `intervals`
-  (list of `[start, end]` pairs).
+- **Msgpack find** — additive extension for graphite-web's `RemoteFinder`
+  (`CLUSTER_SERVERS = ["...?format=msgpack"]`): array of maps with `path`,
+  `is_leaf`, and `intervals` (list of `[start, end]` pairs). It is not one of
+  graphite-api 1.1.3's accepted `/metrics/find` formats.
+- **`/metrics/find` (graphite-api v1.1.3 `0886b7a` parity)** — `query` is
+  required; `format` defaults to `treejson`, accepts `treejson`, `completer`,
+  `nodelist`, and `json` (case-sensitive), and rejects unknown values with
+  `400 {"errors":{"format":"unrecognized format: ..."}}`. `wildcards`, `from`,
+  `until`, and `position` are validated as Python integers (any non-zero
+  `wildcards` value is truthy; `from`/`until` are validated but do not filter
+  nodes). Validation errors accumulate into `{"errors": {...}}` with HTTP 400.
+  `treejson` emits wildcard nodes first when requested and at least two matches
+  exist, then branches, then leaves (deduplicated by node name); `completer`
+  appends `.` to branch paths and encodes `is_leaf` as 0/1; `nodelist` selects
+  one path position (negative allowed); `json` emits path-sorted
+  `{path, is_leaf, intervals:[{start,end}]}`. JSONP wraps responses produced
+  through `jsonify`; `treejson` ignores `jsonp`, matching the oracle. `from` and
+  `until` do not alter matching.
+- **`/metrics/expand` (graphite-api v1.1.3 `0886b7a` parity)** — accepts
+  repeated `query`, validates `leavesOnly` and `groupByExpr` as Python integers
+  (non-zero truthy), and returns `{"results":[...]}` (sorted union) or
+  `{"results":{query:[...]}}` when `groupByExpr` is truthy. Branches and leaves
+  are both returned unless `leavesOnly` is truthy; errors use the
+  `{"errors":{...}}` 400 shape. JSONP is supported.
+- **Discovery glob semantics** — path components are matched with Python
+  `fnmatch`: `*`, `?`, `[seq]`/`[!seq]` classes with ranges (a leading `^` is a
+  literal member, as in Python), plus graphite-api's recursive `{a,b}` brace
+  expansion. `**` spans zero or more directory levels when followed by another
+  pattern segment; as the final segment it returns every descendant node below
+  the prefix (branches and leaves). Backslash-escaped glob characters are
+  stripped for matching and the matched path field is rewritten to the literal
+  pattern field, matching the oracle's Whisper finder. Canonical tagged leaf
+  names are matched as ordinary path segments (tags participate in glob
+  matching); malformed tagged names are hidden by read-time canonicalization.
+  Degenerate empty path components replicate the oracle's filesystem behavior
+  (`""` yields branch `""`; `test.` yields branch `test.`; `test..foo` matches
+  `test.foo`).
+- **Discovery intervals** — ClickHouse-backed leaf intervals are the stored
+  data coverage `[min_ts, max_ts + 60]`, not Whisper's wall-clock
+  retention/mtime window. The parity fixture generator pins the oracle clock
+  and archive retention so the two mappings coincide in parity comparisons.
 - **CSV render** — `Target` header with timestamps from the first series, then
   `name,value,...` rows with empty cells for nulls and RFC-style quoting of
   names containing commas/quotes/newlines.
@@ -104,3 +143,9 @@ Canonical names follow Graphite formatting:
 6. **Prometheus metrics are not a drop-in compatibility surface** — they follow
    the separate Brownfield metrics contract and are explicitly excluded from
    the drop-in contract.
+7. **Discovery endpoint extensions and interval mapping** — `/metrics/find`
+   accepts `format=msgpack` (graphite-web `RemoteFinder`) in addition to the
+   graphite-api 1.1.3 formats, and reports ClickHouse stored data coverage in
+   `intervals` instead of Whisper's wall-clock retention/mtime window. Both are
+   covered by the parity fixture/test against the pinned oracle; contract §6
+   still lists metrics/find APIs as excluded and needs change control.

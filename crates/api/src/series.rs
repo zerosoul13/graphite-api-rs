@@ -499,8 +499,11 @@ pub fn has_wildcard(pattern: &str) -> bool {
     pattern.chars().any(|c| matches!(c, '*' | '?' | '[' | '{'))
 }
 
-/// Match a dotted Graphite pattern. `*` matches within one dot segment, `**`
-/// matches zero or more segments, and `{a,b}` expands alternatives.
+/// Match a dotted Graphite pattern for render target resolution.
+///
+/// `*` matches within one dot segment, `**` matches zero or more segments, and
+/// `{a,b}` expands alternatives. Segment matching follows Python `fnmatch`
+/// (the primitive used by graphite-web/graphite-api discovery).
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern_segments: Vec<&str> = pattern.split('.').collect();
     let text_segments: Vec<&str> = text.split('.').collect();
@@ -521,173 +524,503 @@ fn match_segments(pattern: &[&str], text: &[&str]) -> bool {
     segment_matches(pattern[0], text[0]) && match_segments(&pattern[1..], &text[1..])
 }
 
-fn segment_matches(pattern: &str, text: &str) -> bool {
+/// Match one dot-free path segment against a pattern segment using Python
+/// `fnmatch` semantics plus graphite-api's `{a,b}` brace expansion.
+pub fn segment_matches(pattern: &str, text: &str) -> bool {
     for expanded in expand_braces(pattern) {
-        let p: Vec<char> = expanded.chars().collect();
-        let t: Vec<char> = text.chars().collect();
-        if glob_chars(&p, &t) {
+        if fnmatch_segment(&expanded, text) {
             return true;
         }
     }
     false
 }
 
+/// Port of graphite-api's `expand_braces`: recursively expand the rightmost
+/// brace group; a brace group without a comma has its outer braces removed.
 fn expand_braces(pattern: &str) -> Vec<String> {
-    let Some(open) = pattern.find('{') else {
-        return vec![pattern.to_string()];
-    };
-    let Some(relative_close) = pattern[open + 1..].find('}') else {
-        return vec![pattern.to_string()];
-    };
-    let close = open + 1 + relative_close;
-    let prefix = &pattern[..open];
-    let body = &pattern[open + 1..close];
-    let suffix = &pattern[close + 1..];
-    let mut alternatives = Vec::new();
-    let mut last = 0;
-    let mut depth = 0usize;
-    for (index, character) in body.char_indices() {
-        match character {
-            '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                alternatives.push(&body[last..index]);
-                last = index + 1;
+    fn find_unescaped_close(text: &str) -> Option<usize> {
+        let mut previous = None;
+        for (index, character) in text.char_indices() {
+            if character == '}' && previous != Some('\\') {
+                return Some(index);
             }
-            _ => {}
+            previous = Some(character);
         }
+        None
     }
-    alternatives.push(&body[last..]);
-    if alternatives.len() == 1 {
-        return vec![pattern.to_string()];
-    }
-    let mut expanded = Vec::new();
-    for alternative in alternatives {
-        let combined = format!("{prefix}{alternative}{suffix}");
-        expanded.extend(expand_braces(&combined));
-    }
-    expanded
-}
 
-fn glob_chars(pattern: &[char], text: &[char]) -> bool {
-    if pattern.is_empty() {
-        return text.is_empty();
-    }
-    match pattern[0] {
-        '*' => {
-            glob_chars(&pattern[1..], text) || (!text.is_empty() && glob_chars(pattern, &text[1..]))
+    fn expand(pattern: &str, depth: usize) -> Vec<String> {
+        if depth > 32 {
+            return vec![pattern.to_string()];
         }
-        '?' => !text.is_empty() && glob_chars(&pattern[1..], &text[1..]),
-        '[' => {
-            let Some(end) = pattern[1..].iter().position(|c| *c == ']').map(|i| i + 1) else {
-                return !text.is_empty() && text[0] == '[' && glob_chars(&pattern[1..], &text[1..]);
-            };
-            if text.is_empty() {
-                return false;
+        // `.*(\{.*?[^\\]?\})` greedy prefix selects the rightmost `{` that has
+        // a closing `}` after it.
+        let mut selected: Option<(usize, usize)> = None;
+        for (open, character) in pattern.char_indices() {
+            if character != '{' {
+                continue;
             }
-            let class = &pattern[1..end];
-            let (negated, class) = match class.first() {
-                Some('!') | Some('^') => (true, &class[1..]),
-                _ => (false, class),
-            };
-            let mut matched = false;
-            let mut index = 0;
-            while index < class.len() {
-                if index + 2 < class.len() && class[index + 1] == '-' {
-                    if class[index] <= text[0] && text[0] <= class[index + 2] {
-                        matched = true;
+            if let Some(relative_close) = find_unescaped_close(&pattern[open + 1..]) {
+                selected = Some((open, open + 1 + relative_close));
+            }
+        }
+        let Some((open, close)) = selected else {
+            return vec![pattern.replace("\\}", "}")];
+        };
+        let body = &pattern[open + 1..close];
+        let prefix = &pattern[..open];
+        let suffix = &pattern[close + 1..];
+        let mut results = Vec::new();
+        if body.contains(',') {
+            let trimmed = body.trim_matches(|c| c == '{' || c == '}');
+            for alternative in trimmed.split(',') {
+                let combined = format!("{prefix}{alternative}{suffix}");
+                for expanded in expand(&combined, depth + 1) {
+                    if !results.contains(&expanded) {
+                        results.push(expanded);
                     }
-                    index += 3;
-                } else {
-                    if class[index] == text[0] {
-                        matched = true;
-                    }
-                    index += 1;
                 }
             }
-            if matched != negated {
-                glob_chars(&pattern[end + 1..], &text[1..])
-            } else {
-                false
+        } else {
+            let combined = format!("{prefix}{body}{suffix}");
+            for expanded in expand(&combined, depth + 1) {
+                if !results.contains(&expanded) {
+                    results.push(expanded);
+                }
             }
         }
-        character => {
-            !text.is_empty() && text[0] == character && glob_chars(&pattern[1..], &text[1..])
+        results
+    }
+
+    expand(pattern, 0)
+}
+
+#[derive(Clone, Debug)]
+enum GlobToken {
+    Star,
+    Any,
+    Literal(char),
+    Class {
+        negated: bool,
+        ranges: Vec<(char, char)>,
+        literals: Vec<char>,
+        match_any: bool,
+        never: bool,
+    },
+}
+
+fn parse_class(stuff: &[char]) -> GlobToken {
+    if stuff.is_empty() {
+        return GlobToken::Class {
+            negated: false,
+            ranges: Vec::new(),
+            literals: Vec::new(),
+            match_any: false,
+            never: true,
+        };
+    }
+    if stuff.len() == 1 && stuff[0] == '!' {
+        return GlobToken::Class {
+            negated: false,
+            ranges: Vec::new(),
+            literals: Vec::new(),
+            match_any: true,
+            never: false,
+        };
+    }
+    let negated = stuff[0] == '!';
+    let body = if negated { &stuff[1..] } else { stuff };
+    let mut ranges = Vec::new();
+    let mut literals = Vec::new();
+    let mut index = 0;
+    while index < body.len() {
+        if index + 2 < body.len() && body[index + 1] == '-' {
+            let start = body[index];
+            let end = body[index + 2];
+            if start <= end {
+                ranges.push((start, end));
+            }
+            index += 3;
+        } else {
+            literals.push(body[index]);
+            index += 1;
+        }
+    }
+    GlobToken::Class {
+        negated,
+        ranges,
+        literals,
+        match_any: false,
+        never: false,
+    }
+}
+
+fn parse_fnmatch_tokens(pattern: &str) -> Vec<GlobToken> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '*' => {
+                if !matches!(tokens.last(), Some(GlobToken::Star)) {
+                    tokens.push(GlobToken::Star);
+                }
+                index += 1;
+            }
+            '?' => {
+                tokens.push(GlobToken::Any);
+                index += 1;
+            }
+            '[' => {
+                let open = index;
+                let mut scan = index + 1;
+                if scan < chars.len() && chars[scan] == '!' {
+                    scan += 1;
+                }
+                if scan < chars.len() && chars[scan] == ']' {
+                    scan += 1;
+                }
+                while scan < chars.len() && chars[scan] != ']' {
+                    scan += 1;
+                }
+                if scan >= chars.len() {
+                    tokens.push(GlobToken::Literal('['));
+                    index += 1;
+                } else {
+                    tokens.push(parse_class(&chars[open + 1..scan]));
+                    index = scan + 1;
+                }
+            }
+            character => {
+                tokens.push(GlobToken::Literal(character));
+                index += 1;
+            }
+        }
+    }
+    tokens
+}
+
+fn class_matches(
+    negated: bool,
+    ranges: &[(char, char)],
+    literals: &[char],
+    match_any: bool,
+    never: bool,
+    character: char,
+) -> bool {
+    if never {
+        return false;
+    }
+    if match_any {
+        return true;
+    }
+    let mut matched = literals.contains(&character)
+        || ranges
+            .iter()
+            .any(|(start, end)| *start <= character && character <= *end);
+    if negated {
+        matched = !matched;
+    }
+    matched
+}
+
+/// Match a single path segment with Python 3 `fnmatch` semantics.
+pub fn fnmatch_segment(pattern: &str, text: &str) -> bool {
+    let tokens = parse_fnmatch_tokens(pattern);
+    let text: Vec<char> = text.chars().collect();
+    let n = tokens.len();
+    let m = text.len();
+    let mut dp = vec![vec![false; m + 1]; n + 1];
+    dp[n][m] = true;
+    for token_index in (0..n).rev() {
+        match &tokens[token_index] {
+            GlobToken::Star => {
+                for text_index in (0..=m).rev() {
+                    dp[token_index][text_index] = dp[token_index + 1][text_index]
+                        || (text_index < m && dp[token_index][text_index + 1]);
+                }
+            }
+            GlobToken::Any => {
+                for text_index in 0..m {
+                    dp[token_index][text_index] = dp[token_index + 1][text_index + 1];
+                }
+            }
+            GlobToken::Literal(expected) => {
+                for text_index in 0..m {
+                    if text[text_index] == *expected {
+                        dp[token_index][text_index] = dp[token_index + 1][text_index + 1];
+                    }
+                }
+            }
+            GlobToken::Class {
+                negated,
+                ranges,
+                literals,
+                match_any,
+                never,
+            } => {
+                for text_index in 0..m {
+                    if class_matches(
+                        *negated,
+                        ranges,
+                        literals,
+                        *match_any,
+                        *never,
+                        text[text_index],
+                    ) {
+                        dp[token_index][text_index] = dp[token_index + 1][text_index + 1];
+                    }
+                }
+            }
+        }
+    }
+    dp[0][0]
+}
+
+#[derive(Default)]
+struct CatalogTree {
+    path: String,
+    has_leaf: bool,
+    intervals: Vec<[i64; 2]>,
+    children: BTreeMap<String, CatalogTree>,
+}
+
+impl CatalogTree {
+    fn is_directory(&self) -> bool {
+        !self.children.is_empty() || self.path.is_empty()
+    }
+}
+
+#[derive(Clone)]
+struct RawMatch {
+    path: String,
+    is_leaf: bool,
+    intervals: Vec<[i64; 2]>,
+}
+
+fn collect_descendants(node: &CatalogTree, out: &mut Vec<RawMatch>) {
+    for child in node.children.values() {
+        if child.is_directory() {
+            out.push(RawMatch {
+                path: child.path.clone(),
+                is_leaf: false,
+                intervals: Vec::new(),
+            });
+        }
+        if child.has_leaf {
+            out.push(RawMatch {
+                path: child.path.clone(),
+                is_leaf: true,
+                intervals: child.intervals.clone(),
+            });
+        }
+        collect_descendants(child, out);
+    }
+}
+
+fn collect_directories<'a>(node: &'a CatalogTree, out: &mut Vec<&'a CatalogTree>) {
+    out.push(node);
+    for child in node.children.values() {
+        if !child.children.is_empty() {
+            collect_directories(child, out);
         }
     }
 }
 
-/// Build discovery nodes for `/metrics/find`.
-///
-/// The metadata passed here should already be canonical (see
-/// [`MetricCatalog::canonical_meta`]) so malformed tagged records are hidden.
-pub fn find_nodes(metrics: &[MetricMeta], query: &str) -> Vec<FindNode> {
-    let query = query.trim();
-    let mut nodes: BTreeMap<String, FindNode> = BTreeMap::new();
-    if query.is_empty() {
-        return Vec::new();
+fn walk_children(node: &CatalogTree, patterns: &[&str], out: &mut Vec<RawMatch>) {
+    let Some((segment, rest)) = patterns.split_first() else {
+        return;
+    };
+    if segment.is_empty() {
+        // `os.path.join(dir, "")` is the directory itself: an empty pattern
+        // component resolves to the current directory. For the final segment
+        // the oracle yields that directory as a branch with a trailing dot
+        // (or "" at the root); non-terminal empty segments are transparent.
+        if rest.is_empty() {
+            let path = if node.path.is_empty() {
+                String::new()
+            } else {
+                format!("{}.", node.path)
+            };
+            out.push(RawMatch {
+                path,
+                is_leaf: false,
+                intervals: Vec::new(),
+            });
+        } else {
+            walk_children(node, rest, out);
+        }
+        return;
     }
-    let wildcard = has_wildcard(query);
-    let pattern_segments: Vec<&str> = query.split('.').collect();
+    if *segment == "**" {
+        if rest.is_empty() {
+            collect_descendants(node, out);
+        } else {
+            let mut directories = Vec::new();
+            collect_directories(node, &mut directories);
+            for directory in directories {
+                walk_children(directory, rest, out);
+            }
+        }
+        return;
+    }
+    let wildcard = has_wildcard(segment);
+    let candidates: Vec<&CatalogTree> = if wildcard {
+        node.children.values().collect()
+    } else {
+        node.children.get(*segment).into_iter().collect()
+    };
+    if rest.is_empty() {
+        for child in candidates {
+            if !segment_matches(segment, child.path.rsplit('.').next().unwrap_or("")) {
+                continue;
+            }
+            if child.is_directory() {
+                out.push(RawMatch {
+                    path: child.path.clone(),
+                    is_leaf: false,
+                    intervals: Vec::new(),
+                });
+            }
+            if child.has_leaf {
+                out.push(RawMatch {
+                    path: child.path.clone(),
+                    is_leaf: true,
+                    intervals: child.intervals.clone(),
+                });
+            }
+        }
+    } else {
+        for child in candidates {
+            let name = child.path.rsplit('.').next().unwrap_or("");
+            if child.is_directory() && segment_matches(segment, name) {
+                walk_children(child, rest, out);
+            }
+        }
+    }
+}
+
+/// Indices of pattern fields where graphite-api treats a glob metacharacter as
+/// escaped (`\*`, `\?`, `\[`, `\{`). The finder strips backslashes for
+/// matching, then rewrites the matched path field to the cleaned literal.
+fn escaped_pattern_fields(query: &str) -> Vec<usize> {
+    query
+        .split('.')
+        .enumerate()
+        .filter_map(|(index, part)| {
+            let escaped = "*?[{".chars().any(|symbol| {
+                part.find(symbol)
+                    .map(|position| position > 0 && part.as_bytes()[position - 1] == b'\\')
+                    .unwrap_or(false)
+            });
+            escaped.then_some(index)
+        })
+        .collect()
+}
+
+fn merge_intervals(mut intervals: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
+    intervals.sort();
+    let mut merged: Vec<[i64; 2]> = Vec::new();
+    for interval in intervals {
+        match merged.last_mut() {
+            Some(last) if interval[0] <= last[1] => {
+                if interval[1] > last[1] {
+                    last[1] = interval[1];
+                }
+            }
+            _ => merged.push(interval),
+        }
+    }
+    merged
+}
+
+/// Build discovery nodes for `/metrics/find` and `/metrics/expand`.
+///
+/// Replicates graphite-api's Whisper finder glob/stdlib `fnmatch` semantics
+/// over the ClickHouse metric catalog: `*`, `?`, `[seq]`, `{a,b}`, and `**`
+/// are resolved per dot-separated path segment. The metadata passed here should
+/// already be canonical (see [`MetricCatalog::canonical_meta`]) so malformed
+/// tagged records are hidden.
+///
+/// Returned nodes follow graphite-api's `Store.find` order (path-sorted, with a
+/// branch emitted before a leaf that share the same path). Handlers that need
+/// graphite-api's UI order sort by node name.
+pub fn find_nodes(metrics: &[MetricMeta], query: &str) -> Vec<FindNode> {
+    let mut root = CatalogTree {
+        path: String::new(),
+        ..CatalogTree::default()
+    };
     for metric in metrics {
-        let segments: Vec<&str> = metric.name.split('.').collect();
         let intervals = if metric.max_ts >= metric.min_ts {
             vec![[metric.min_ts, metric.max_ts + 60]]
         } else {
             Vec::new()
         };
-        if !wildcard {
-            if metric.name == query {
-                add_leaf(&mut nodes, metric.name.clone(), intervals.clone());
+        let mut node = &mut root;
+        let mut path = String::new();
+        for (index, segment) in metric.name.split('.').enumerate() {
+            if index > 0 {
+                path.push('.');
             }
-            continue;
+            path.push_str(segment);
+            node = node
+                .children
+                .entry(segment.to_string())
+                .or_insert_with(|| CatalogTree {
+                    path: path.clone(),
+                    ..CatalogTree::default()
+                });
         }
-
-        if pattern_segments.last().copied() == Some("**") {
-            let prefix_len = pattern_segments.len() - 1;
-            if prefix_len < segments.len()
-                && match_segments(&pattern_segments[..prefix_len], &segments[..prefix_len])
-            {
-                for depth in (prefix_len + 1)..segments.len() {
-                    add_branch(&mut nodes, segments[..depth].join("."));
-                }
-                add_leaf(&mut nodes, metric.name.clone(), intervals.clone());
-            }
-            continue;
-        }
-
-        if pattern_segments.len() == segments.len() && glob_match(query, &metric.name) {
-            add_leaf(&mut nodes, metric.name.clone(), intervals.clone());
-        } else if pattern_segments.len() < segments.len()
-            && match_segments(&pattern_segments, &segments[..pattern_segments.len()])
-        {
-            add_branch(&mut nodes, segments[..pattern_segments.len()].join("."));
-        }
+        node.has_leaf = true;
+        node.intervals.extend(intervals);
     }
 
-    let mut result: Vec<FindNode> = nodes.into_values().collect();
-    result.sort_by(|a, b| a.path.cmp(&b.path));
+    let clean_pattern = query.replace('\\', "");
+    let pattern_segments: Vec<&str> = clean_pattern.split('.').collect();
+    let escaped_fields = escaped_pattern_fields(query);
+    let mut raw = Vec::new();
+    walk_children(&root, &pattern_segments, &mut raw);
+
+    for item in &mut raw {
+        if escaped_fields.is_empty() {
+            continue;
+        }
+        let mut parts: Vec<String> = item.path.split('.').map(str::to_string).collect();
+        for field in &escaped_fields {
+            if *field < parts.len() && *field < pattern_segments.len() {
+                parts[*field] = pattern_segments[*field].to_string();
+            }
+        }
+        item.path = parts.join(".");
+    }
+
+    let mut grouped: BTreeMap<String, Vec<RawMatch>> = BTreeMap::new();
+    for item in raw {
+        grouped.entry(item.path.clone()).or_default().push(item);
+    }
+    let mut result = Vec::new();
+    for (path, matches) in grouped {
+        if matches.iter().any(|item| !item.is_leaf) {
+            result.push(FindNode {
+                path: path.clone(),
+                is_leaf: false,
+                intervals: Vec::new(),
+            });
+        }
+        let leaf_intervals: Vec<[i64; 2]> = matches
+            .iter()
+            .filter(|item| item.is_leaf)
+            .flat_map(|item| item.intervals.iter().copied())
+            .collect();
+        if matches.iter().any(|item| item.is_leaf) {
+            result.push(FindNode {
+                path,
+                is_leaf: true,
+                intervals: merge_intervals(leaf_intervals),
+            });
+        }
+    }
     result
-}
-
-fn add_leaf(nodes: &mut BTreeMap<String, FindNode>, path: String, intervals: Vec<[i64; 2]>) {
-    let node = FindNode {
-        path: path.clone(),
-        is_leaf: true,
-        intervals,
-    };
-    nodes.insert(path, node);
-}
-
-fn add_branch(nodes: &mut BTreeMap<String, FindNode>, path: String) {
-    if path.is_empty() {
-        return;
-    }
-    nodes.entry(path.clone()).or_insert(FindNode {
-        path,
-        is_leaf: false,
-        intervals: Vec::new(),
-    });
 }
 
 /// Unique `path_expr` values in first-seen order (used for function names).
@@ -830,6 +1163,111 @@ mod tests {
         assert_eq!(leaves[0].path, "golden.gauge.cpu");
         assert!(leaves[0].is_leaf);
         assert_eq!(leaves[0].intervals, vec![[100, 260]]);
+    }
+
+    #[test]
+    fn fnmatch_segment_matches_python_semantics() {
+        assert!(fnmatch_segment("t?st", "test"));
+        assert!(fnmatch_segment("test.[bf]*", "test.bar"));
+        assert!(fnmatch_segment("test.[a-z]oo", "test.foo"));
+        assert!(!fnmatch_segment("test.[a-e]oo", "test.foo"));
+        assert!(!fnmatch_segment("test.[!b]*", "test.bar"));
+        assert!(fnmatch_segment("test.[!b]*", "test.foo"));
+        // Python fnmatch treats `^` as a literal class member, not negation.
+        assert!(fnmatch_segment("[^b]", "b"));
+        assert!(fnmatch_segment("[^b]", "^"));
+        assert!(fnmatch_segment("test.[a-]", "test.a"));
+        assert!(fnmatch_segment("test.[a-]", "test.-"));
+        assert!(fnmatch_segment("[!]", "[!]"));
+        assert!(fnmatch_segment("[]a]", "]"));
+        // A backslash is an ordinary literal character in Python fnmatch.
+        assert!(fnmatch_segment("a\\b", "a\\b"));
+        assert!(!fnmatch_segment("a\\b", "ab"));
+        assert!(fnmatch_segment("test.[", "test.["));
+    }
+
+    #[test]
+    fn find_nodes_handles_braces_globstar_and_escaped_patterns() {
+        let metrics = vec![
+            MetricMeta {
+                name: "golden.gauge.cpu".into(),
+                min_ts: 100,
+                max_ts: 160,
+            },
+            MetricMeta {
+                name: "golden.counter.requests".into(),
+                min_ts: 100,
+                max_ts: 160,
+            },
+            MetricMeta {
+                name: "esc.foo*bar".into(),
+                min_ts: 100,
+                max_ts: 160,
+            },
+            MetricMeta {
+                name: "esc.fooXbar".into(),
+                min_ts: 100,
+                max_ts: 160,
+            },
+        ];
+        let braces = find_nodes(&metrics, "golden.{gauge,counter}.*");
+        let paths: Vec<&str> = braces.iter().map(|node| node.path.as_str()).collect();
+        assert_eq!(paths, vec!["golden.counter.requests", "golden.gauge.cpu"]);
+        let terminal_globstar = find_nodes(&metrics, "golden.**");
+        assert_eq!(terminal_globstar.len(), 4);
+        assert_eq!(terminal_globstar[0].path, "golden.counter");
+        assert!(!terminal_globstar[0].is_leaf);
+        let middle_globstar = find_nodes(&metrics, "golden.*.**");
+        let paths: Vec<&str> = middle_globstar
+            .iter()
+            .map(|node| node.path.as_str())
+            .collect();
+        assert_eq!(paths, vec!["golden.counter.requests", "golden.gauge.cpu"]);
+        let leading_globstar = find_nodes(&metrics, "**.cpu");
+        assert_eq!(leading_globstar.len(), 1);
+        assert_eq!(leading_globstar[0].path, "golden.gauge.cpu");
+        assert!(leading_globstar[0].is_leaf);
+
+        // Escaped `\*` is stripped for matching, then the matched field is
+        // rewritten to the literal pattern field (graphite-api quirk), so the
+        // two matching leaves collapse to `esc.foo*bar`.
+        let escaped = find_nodes(&metrics, "esc.foo\\*bar");
+        assert_eq!(escaped.len(), 1);
+        assert_eq!(escaped[0].path, "esc.foo*bar");
+        assert!(escaped[0].is_leaf);
+        let unescaped = find_nodes(&metrics, "esc.foo*bar");
+        let paths: Vec<&str> = unescaped.iter().map(|node| node.path.as_str()).collect();
+        assert_eq!(paths, vec!["esc.foo*bar", "esc.fooXbar"]);
+    }
+
+    #[test]
+    fn find_nodes_reports_branch_and_leaf_at_the_same_path() {
+        let metrics = vec![
+            MetricMeta {
+                name: "dup".into(),
+                min_ts: 100,
+                max_ts: 100,
+            },
+            MetricMeta {
+                name: "dup.child".into(),
+                min_ts: 100,
+                max_ts: 160,
+            },
+        ];
+        let exact = find_nodes(&metrics, "dup");
+        assert_eq!(exact.len(), 2);
+        assert_eq!(exact[0].path, "dup");
+        assert!(!exact[0].is_leaf);
+        assert_eq!(exact[1].path, "dup");
+        assert!(exact[1].is_leaf);
+        assert_eq!(exact[1].intervals, vec![[100, 160]]);
+        let children = find_nodes(&metrics, "dup.*");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "dup.child");
+        let empty = find_nodes(&metrics, "");
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].path, "");
+        assert!(!empty[0].is_leaf);
     }
 
     #[test]

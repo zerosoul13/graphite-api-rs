@@ -6,7 +6,10 @@ with clauses owned by another component marked **Out of scope** and linked to
 the contract ownership rules. Status vocabulary is the shared README Proof Wall
 vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of scope**).
 No clause is **Proven drop-in**: the Lean proofs cover the contract model only
-and implementation refinement is not proved.
+and implementation refinement is not proved. The `/metrics/find` and
+`/metrics/expand` discovery endpoints (`api.metrics-find`, `api.metrics-expand`
+in the VDC catalog) are outside contract v0.1.0 §6 and are tracked as **Tested
+(proof pending)** in the README compatibility matrix.
 
 What implementation refinement means, the model-to-code proof plan, cost, and
 change control are recorded in
