@@ -691,6 +691,23 @@ fn render_grid_alignment_matches_pinned_oracles() {
     );
     let old_points = render_points(&old);
     assert!(old_points.is_empty());
+
+    // MAX_RANGE_SECONDS still rejects a request larger than the cap even
+    // though retention clipping would shrink the effective grid.
+    let too_wide = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=adv.full&from={}&until={NOW}&format=json&now={NOW}",
+            NOW - 60 * 24 * 3600
+        )),
+        &state,
+    );
+    assert_eq!(too_wide.status, 400);
+    assert!(
+        String::from_utf8_lossy(&too_wide.body).contains("MAX_RANGE_SECONDS"),
+        "body: {}",
+        String::from_utf8_lossy(&too_wide.body)
+    );
 }
 
 #[test]

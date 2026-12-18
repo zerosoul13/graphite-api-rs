@@ -482,6 +482,18 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
     if until <= from {
         return encode_json(200, &Vec::<JsonSeries>::new());
     }
+    // Enforce MAX_RANGE_SECONDS on the requested window before retention
+    // clipping shrinks it; an oversized request is still rejected with 400.
+    if until - from > state.config.max_range_seconds {
+        return Reply::error(
+            400,
+            format!(
+                "requested range {}s exceeds MAX_RANGE_SECONDS {}s",
+                until - from,
+                state.config.max_range_seconds
+            ),
+        );
+    }
     // Whisper fetch bounds: a window entirely beyond retention returns no
     // data, and a window crossing the retention boundary is clipped to it.
     let oldest = reference_now.saturating_sub(state.config.retention_seconds);
