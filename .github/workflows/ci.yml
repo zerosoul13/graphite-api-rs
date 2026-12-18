@@ -67,6 +67,18 @@ jobs:
           CLICKHOUSE_PASSWORD: brownfield-demo
           CLICKHOUSE_DATABASE: graphite
         run: cargo test --test live_readiness -- --ignored --nocapture
+      - name: Seed ClickHouse schema before starting graphite-api
+        env:
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "scripts")
+          import verify_live
+          verify_live.apply_schema()
+          PY
       - name: Live ClickHouse verification
         env:
           CLICKHOUSE_URL: http://127.0.0.1:8123
