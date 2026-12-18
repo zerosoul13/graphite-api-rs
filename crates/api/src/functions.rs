@@ -356,8 +356,7 @@ impl EvalContext<'_> {
     }
 
     fn eval_call(&mut self, name: &str, args: &[Expr]) -> Result<Value, String> {
-        let lower = name.to_ascii_lowercase();
-        let Some(canonical) = canonical_function(&lower) else {
+        let Some(canonical) = canonical_function(name) else {
             self.metrics.inc_function("other");
             return Err(format!("unsupported Graphite function `{name}`"));
         };
@@ -437,9 +436,10 @@ impl EvalContext<'_> {
         let mut series = self.eval_series_arg(&args[0], function, 0)?;
         let factor = self.eval_number_arg(&args[1], function, 1)?;
         for item in &mut series {
-            let new_name = format!("{}({},{})", function, item.name, format_number(factor));
+            let new_name = format!("{}({},{})", function, item.name, format_g(factor));
             item.name = new_name.clone();
             item.path_expr = new_name;
+            item.tags.insert(function.to_string(), py_float(factor));
             for value in &mut item.values {
                 if let Some(current) = *value {
                     let updated = if function == "scale" {
@@ -516,6 +516,9 @@ impl EvalContext<'_> {
             "diffSeries({})",
             unique_path_expressions(&references).join(",")
         );
+        let mut tags = BTreeMap::new();
+        tags.insert("name".to_string(), name.clone());
+        tags.insert("aggregatedBy".to_string(), "diff".to_string());
         Ok(Value::Series(vec![Series::new(
             name.clone(),
             name,
@@ -523,7 +526,7 @@ impl EvalContext<'_> {
             end,
             step,
             values,
-            BTreeMap::new(),
+            tags,
         )]))
     }
 
@@ -550,6 +553,8 @@ impl EvalContext<'_> {
                     })
                     .collect();
                 let name = format!("derivative({})", item.name);
+                let mut tags = item.tags;
+                tags.insert("derivative".to_string(), "1".to_string());
                 Series::new(
                     name.clone(),
                     name,
@@ -557,7 +562,7 @@ impl EvalContext<'_> {
                     item.end,
                     item.step,
                     values,
-                    item.tags,
+                    tags,
                 )
             })
             .collect();
@@ -614,6 +619,8 @@ impl EvalContext<'_> {
                     })
                     .collect();
                 let name = format!("nonNegativeDerivative({})", item.name);
+                let mut tags = item.tags;
+                tags.insert("nonNegativeDerivative".to_string(), "1".to_string());
                 Series::new(
                     name.clone(),
                     name,
@@ -621,7 +628,7 @@ impl EvalContext<'_> {
                     item.end,
                     item.step,
                     values,
-                    item.tags,
+                    tags,
                 )
             })
             .collect();
@@ -672,6 +679,8 @@ impl EvalContext<'_> {
                     })
                     .collect();
                 let name = format!("divideSeries({},{})", dividend.name, divisor.name);
+                let mut tags = BTreeMap::new();
+                tags.insert("name".to_string(), name.clone());
                 Ok(Series::new(
                     name.clone(),
                     name,
@@ -679,7 +688,7 @@ impl EvalContext<'_> {
                     end,
                     step,
                     values,
-                    BTreeMap::new(),
+                    tags,
                 ))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -709,7 +718,7 @@ impl EvalContext<'_> {
 
         let step = self.step;
         let step_i = step as i64;
-        let (window_points, preview_seconds, window_label) = match window_spec {
+        let (window_points, preview_seconds, window_label, tag_label) = match window_spec {
             WindowSpec::Points(value) => {
                 if !value.is_finite() || value <= 0.0 {
                     return Err("movingAverage window must be greater than zero".into());
@@ -718,7 +727,8 @@ impl EvalContext<'_> {
                 if points == 0 {
                     return Err("movingAverage window must be at least one point".into());
                 }
-                (points, points as i64 * step_i, format_number(value))
+                let label = format_number(value);
+                (points, points as i64 * step_i, label.clone(), label)
             }
             WindowSpec::Duration(value) => {
                 let seconds = parse_duration(&value)
@@ -731,6 +741,7 @@ impl EvalContext<'_> {
                     points,
                     points as i64 * step_i,
                     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")),
+                    value.clone(),
                 )
             }
         };
@@ -804,6 +815,8 @@ impl EvalContext<'_> {
                 values = lagged;
             }
             let name = format!("movingAverage({},{})", item.name, window_label);
+            let mut tags = item.tags;
+            tags.insert("movingAverage".to_string(), tag_label.clone());
             output.push(Series::new(
                 name.clone(),
                 name,
@@ -811,7 +824,7 @@ impl EvalContext<'_> {
                 out_start + point_count as i64 * step_i,
                 step,
                 values,
-                item.tags,
+                tags,
             ));
         }
         Ok(Value::Series(output))
@@ -874,6 +887,9 @@ impl EvalContext<'_> {
                 "summarize({}, \"{}\", \"{}\")",
                 item.name, interval_raw, func_raw
             );
+            let mut tags = item.tags;
+            tags.insert("summarize".to_string(), interval_raw.clone());
+            tags.insert("summarizeFunction".to_string(), func_raw.clone());
             output.push(Series::new(
                 name.clone(),
                 name,
@@ -881,7 +897,7 @@ impl EvalContext<'_> {
                 first + count as i64 * interval,
                 interval as u64,
                 values,
-                item.tags,
+                tags,
             ));
         }
         Ok(Value::Series(output))
@@ -961,7 +977,14 @@ impl EvalContext<'_> {
                         })
                     })
                     .collect();
-                let name = format!("transformNull({},{})", item.name, format_number(default));
+                let name = format!("transformNull({},{})", item.name, format_g(default));
+                let mut tags = item.tags;
+                let tag_value = if args.len() >= 2 {
+                    py_float(default)
+                } else {
+                    "0".to_string()
+                };
+                tags.insert("transformNull".to_string(), tag_value);
                 Series::new(
                     name.clone(),
                     name,
@@ -969,7 +992,7 @@ impl EvalContext<'_> {
                     item.end,
                     item.step,
                     values,
-                    item.tags,
+                    tags,
                 )
             })
             .collect();
@@ -1118,6 +1141,18 @@ fn aggregate_series(
         canonical_name.trim_end_matches("Series"),
         unique_path_expressions(&references).join(",")
     );
+    let mut tags = BTreeMap::new();
+    tags.insert("name".to_string(), name.clone());
+    tags.insert(
+        "aggregatedBy".to_string(),
+        match kind {
+            AggregateKind::Sum => "sum",
+            AggregateKind::Average => "average",
+            AggregateKind::Max => "max",
+            AggregateKind::Min => "min",
+        }
+        .to_string(),
+    );
     Ok(vec![Series::new(
         name.clone(),
         name,
@@ -1125,29 +1160,31 @@ fn aggregate_series(
         end,
         step,
         values,
-        BTreeMap::new(),
+        tags,
     )])
 }
 
-fn canonical_function(lower: &str) -> Option<&'static str> {
-    match lower {
+fn canonical_function(name: &str) -> Option<&'static str> {
+    // Graphite's function registry is case-sensitive; only the documented
+    // lowercase aliases are accepted in addition to canonical names.
+    match name {
         "alias" => Some("alias"),
-        "aliasbynode" => Some("aliasByNode"),
+        "aliasByNode" => Some("aliasByNode"),
         "scale" => Some("scale"),
         "offset" => Some("offset"),
-        "sumseries" | "sum" => Some("sumSeries"),
-        "averageseries" | "average" | "avg" => Some("averageSeries"),
-        "maxseries" | "max" => Some("maxSeries"),
-        "minseries" | "min" => Some("minSeries"),
-        "diffseries" | "diff" => Some("diffSeries"),
+        "sumSeries" | "sum" => Some("sumSeries"),
+        "averageSeries" | "average" | "avg" => Some("averageSeries"),
+        "maxSeries" | "max" => Some("maxSeries"),
+        "minSeries" | "min" => Some("minSeries"),
+        "diffSeries" | "diff" => Some("diffSeries"),
         "derivative" => Some("derivative"),
-        "nonnegativederivative" => Some("nonNegativeDerivative"),
-        "divideseries" => Some("divideSeries"),
-        "movingaverage" => Some("movingAverage"),
+        "nonNegativeDerivative" => Some("nonNegativeDerivative"),
+        "divideSeries" => Some("divideSeries"),
+        "movingAverage" => Some("movingAverage"),
         "summarize" => Some("summarize"),
-        "keeplastvalue" => Some("keepLastValue"),
-        "transformnull" => Some("transformNull"),
-        "seriesbytag" => Some("seriesByTag"),
+        "keepLastValue" => Some("keepLastValue"),
+        "transformNull" => Some("transformNull"),
+        "seriesByTag" => Some("seriesByTag"),
         _ => None,
     }
 }
@@ -1213,6 +1250,95 @@ fn resample_values(series: &Series, start: i64, end: i64, step: u64) -> Vec<Opti
         }
     }
     consolidate_into_grid(&points, start, end, step)
+}
+
+/// Format a number like Python's `%g` (six significant digits, used by
+/// Graphite's `scale`, `offset`, and `transformNull` series names).
+pub fn format_g(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-inf"
+        } else {
+            "inf"
+        }
+        .into();
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let scientific = format!("{:.5e}", value);
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("scientific format always has an exponent");
+    let exponent: i32 = exponent.parse().expect("scientific exponent is an integer");
+    if (-4..6).contains(&exponent) {
+        let decimals = (5 - exponent).max(0) as usize;
+        let fixed = format!("{value:.decimals$}");
+        if fixed.contains('.') {
+            fixed
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string()
+        } else {
+            fixed
+        }
+    } else {
+        let mantissa = if mantissa.contains('.') {
+            mantissa.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            mantissa
+        };
+        let sign = if exponent < 0 { '-' } else { '+' };
+        format!("{mantissa}e{sign}{:02}", exponent.unsigned_abs())
+    }
+}
+
+/// Format like Python's `str(float)`, used by Graphite-web tag values for
+/// functions that record their numeric argument (`scale`, `offset`,
+/// `transformNull`).
+fn py_float(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-inf"
+        } else {
+            "inf"
+        }
+        .into();
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0.0"
+        } else {
+            "0.0"
+        }
+        .into();
+    }
+    let abs = value.abs();
+    if !(1e-4..1e16).contains(&abs) {
+        let scientific = format!("{value:e}");
+        if let Some((mantissa, exponent)) = scientific.split_once('e')
+            && let Ok(exponent) = exponent.parse::<i32>()
+        {
+            return format!(
+                "{mantissa}e{}{:02}",
+                if exponent < 0 { '-' } else { '+' },
+                exponent.unsigned_abs()
+            );
+        }
+        return scientific;
+    }
+    let fixed = format!("{value}");
+    if fixed.contains('.') {
+        fixed
+    } else {
+        format!("{fixed}.0")
+    }
 }
 
 pub fn format_number(value: f64) -> String {
@@ -1329,6 +1455,30 @@ mod tests {
         let metrics = ApiMetrics::new();
         let mut evaluator = Evaluator::new(source, &metrics);
         evaluator.evaluate(target, window)
+    }
+
+    #[test]
+    fn formats_graphite_g_names() {
+        let cases = [
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (2.0, "2"),
+            (2.5, "2.5"),
+            (-1.0, "-1"),
+            (1_000_000.0, "1e+06"),
+            (0.000_001, "1e-06"),
+            (123_456_789.0, "1.23457e+08"),
+            (100_000.0, "100000"),
+            (999_999.0, "999999"),
+            (1_000_000.5, "1e+06"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (1.234_567_89, "1.23457"),
+            (-2.5, "-2.5"),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(format_g(value), expected, "{value}");
+        }
     }
 
     #[test]
