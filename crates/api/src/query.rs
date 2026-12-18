@@ -231,9 +231,9 @@ fn parse_points(body: &str) -> Result<Vec<PointRow>, String> {
         let value = fields[2]
             .parse::<f64>()
             .map_err(|error| format!("invalid point value: {error}"))?;
-        if !value.is_finite() {
-            return Err("ClickHouse returned a non-finite point value".into());
-        }
+        // Non-finite stored values are legal in the ingest contract (go-carbon
+        // stores +/-Inf from plaintext); they normalize to null when projected
+        // onto the render grid instead of failing the whole query.
         rows.push(PointRow {
             metric: fields[0].to_string(),
             timestamp,
@@ -264,5 +264,17 @@ mod tests {
                 value: 42.5,
             }]
         );
+    }
+
+    #[test]
+    fn accepts_non_finite_stored_values_for_grid_normalization() {
+        let points = parse_points(
+            "golden.gauge.cpu\t100\t1\ngolden.gauge.cpu\t160\tnan\ngolden.gauge.cpu\t220\tinf\ngolden.gauge.cpu\t280\t-inf\n",
+        )
+        .unwrap();
+        assert_eq!(points.len(), 4);
+        assert!(points[1].value.is_nan());
+        assert_eq!(points[2].value, f64::INFINITY);
+        assert_eq!(points[3].value, f64::NEG_INFINITY);
     }
 }

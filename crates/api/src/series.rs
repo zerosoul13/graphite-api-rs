@@ -98,9 +98,6 @@ pub struct NormalizedMetric {
 impl NormalizedMetric {
     /// Graphite JSON `tags` object: the implicit `name` tag plus sorted tags.
     pub fn output_tags(&self) -> BTreeMap<String, String> {
-        if self.tags.is_empty() {
-            return BTreeMap::new();
-        }
         let mut out = BTreeMap::new();
         out.insert("name".to_string(), self.base.clone());
         for (key, value) in &self.tags {
@@ -307,11 +304,11 @@ pub fn parse_duration(expr: &str) -> Option<i64> {
     let unit = &value[split..];
     let multiplier = match unit {
         "" | "s" | "sec" | "secs" | "second" | "seconds" => 1.0,
-        "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+        "min" | "mins" | "minute" | "minutes" => 60.0,
         "h" | "hr" | "hrs" | "hour" | "hours" => 3600.0,
         "d" | "day" | "days" => 86400.0,
         "w" | "wk" | "wks" | "week" | "weeks" => 7.0 * 86400.0,
-        "mo" | "mon" | "month" | "months" => 30.0 * 86400.0,
+        "mon" | "month" | "months" => 30.0 * 86400.0,
         "y" | "yr" | "yrs" | "year" | "years" => 365.0 * 86400.0,
         _ => return None,
     };
@@ -421,7 +418,7 @@ pub fn grid_from_points(
     }
     let mut buckets: BTreeMap<i64, (f64, u32)> = BTreeMap::new();
     for (timestamp, value) in points {
-        if *timestamp <= from || *timestamp > until || !value.is_finite() {
+        if *timestamp <= from || *timestamp > until {
             continue;
         }
         let bucket = align_up(*timestamp, step);
@@ -758,7 +755,11 @@ mod tests {
     fn empty_window_returns_no_grid() {
         assert!(grid_from_points(&[], -300, 0, 60).is_none());
         assert!(grid_from_points(&[(-420, 1.0)], -300, 0, 60).is_none());
-        assert!(grid_from_points(&[(-240, f64::NAN)], -300, 0, 60).is_none());
+        // A stored non-finite sample still creates the grid slot; render
+        // serialization normalizes it to null (matching Graphite-web).
+        let grid = grid_from_points(&[(-240, f64::NAN)], -300, 0, 60).unwrap();
+        assert_eq!(grid.start, -240);
+        assert!(grid.values[0].is_some_and(f64::is_nan));
     }
 
     #[test]

@@ -46,6 +46,8 @@ fn fixture_points() -> Vec<StoredPoint> {
     add("gold.tagged.cpu;region=us;host=web2", -120, 20.0);
     add("gold.tagged.cpu;region=us;host=web2", -60, 22.0);
     add("gold.tagged.invalid;host=web1;broken", -120, 99.0);
+    add("edge.inf", 0, 1.0);
+    add("edge.inf", 60, f64::INFINITY);
     points
 }
 
@@ -334,7 +336,7 @@ fn find_index_tags_and_prometheus_surface() {
     let health = dispatch("/readyz", &QueryParams::default(), &state);
     assert_eq!(health.status, 200);
 
-    // Sanity: untagged render does not invent tags.
+    // Graphite-web always reports the implicit `name` tag, even for untagged series.
     let plain = dispatch(
         "/render",
         &QueryParams::parse(&format!(
@@ -346,7 +348,8 @@ fn find_index_tags_and_prometheus_surface() {
     );
     let plain_json: serde_json::Value = serde_json::from_slice(&plain.body).expect("json");
     let tags = plain_json[0]["tags"].as_object().unwrap();
-    assert!(tags.is_empty());
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags["name"], "golden.gauge.cpu");
 }
 
 fn spawn_api_server(state: Arc<AppState>) -> String {
@@ -435,4 +438,135 @@ fn real_http_server_round_trip() {
         Err(ureq::Error::Status(code, _)) => assert_eq!(code, 404),
         other => panic!("expected 404, got {other:?}"),
     }
+}
+
+#[test]
+fn render_edges_match_oracle_window_rules_and_normalize_non_finite_values() {
+    let (url, _log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+
+    // A zero-width window is an error in both pinned oracles.
+    let empty = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=golden.gauge.cpu&from={BASE}&until={BASE}&format=json"
+        )),
+        &state,
+    );
+    assert_eq!(empty.status, 400);
+
+    // Reversed bounds query the same window as ordered bounds.
+    let forward = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=golden.gauge.cpu&from={}&until={}&format=json",
+            BASE - 60,
+            BASE + 120
+        )),
+        &state,
+    );
+    let reversed = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=golden.gauge.cpu&from={}&until={}&format=json",
+            BASE + 120,
+            BASE - 60
+        )),
+        &state,
+    );
+    assert_eq!(forward.status, 200);
+    assert_eq!(reversed.status, 200);
+    assert_eq!(forward.body, reversed.body);
+
+    // Stored +Infinity normalizes to null instead of failing the query.
+    let infinite = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=edge.inf&from={}&until={}&format=json",
+            BASE - 60,
+            BASE + 60
+        )),
+        &state,
+    );
+    assert_eq!(
+        infinite.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&infinite.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&infinite.body).expect("json");
+    assert_eq!(payload[0]["target"], "edge.inf");
+    let values: Vec<Option<f64>> = payload[0]["datapoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|point| point[0].as_f64())
+        .collect();
+    assert_eq!(values, vec![Some(1.0), None]);
+}
+
+#[test]
+fn render_scale_and_offset_names_use_graphite_g_formatting() {
+    let (url, _log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+    for (target, expected) in [
+        (
+            "scale(golden.gauge.cpu,1000000)",
+            "scale(golden.gauge.cpu,1e+06)",
+        ),
+        (
+            "offset(golden.gauge.cpu,0.000001)",
+            "offset(golden.gauge.cpu,1e-06)",
+        ),
+    ] {
+        let reply = dispatch(
+            "/render",
+            &QueryParams::parse(&format!(
+                "target={target}&from={}&until={}&format=json",
+                BASE - 60,
+                BASE + 120
+            )),
+            &state,
+        );
+        assert_eq!(reply.status, 200);
+        let payload: serde_json::Value = serde_json::from_slice(&reply.body).expect("json");
+        assert_eq!(payload[0]["target"], expected);
+    }
+
+    // Graphite-web records the numeric argument in the series tags map.
+    let tagged = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=scale(golden.gauge.cpu,1000000)&from={}&until={}&format=json",
+            BASE - 60,
+            BASE + 120
+        )),
+        &state,
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&tagged.body).expect("json");
+    assert_eq!(payload[0]["tags"]["name"], "golden.gauge.cpu");
+    assert_eq!(payload[0]["tags"]["scale"], "1000000.0");
+
+    // Function names are case-sensitive, matching Graphite's registry.
+    let upper = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=SCALE(golden.gauge.cpu,2)&from={}&until={}&format=json",
+            BASE - 60,
+            BASE + 120
+        )),
+        &state,
+    );
+    assert_eq!(upper.status, 400);
+
+    // Graphite's offset units require `min`, not `m`.
+    let bad_unit = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=golden.gauge.cpu&from=-60m&until=-50min&format=json&now={}",
+            BASE + 3600
+        )),
+        &state,
+    );
+    assert_eq!(bad_unit.status, 400);
 }

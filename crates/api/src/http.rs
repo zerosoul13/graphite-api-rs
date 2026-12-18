@@ -459,14 +459,21 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
     };
     let from_expr = params.get("from").unwrap_or("-1h");
     let until_expr = params.get("until").unwrap_or("now");
-    let from = match resolve_time(from_expr, reference_now) {
+    let raw_from = match resolve_time(from_expr, reference_now) {
         Ok(value) => value,
         Err(error) => return Reply::error(400, error),
     };
-    let mut until = match resolve_time(until_expr, reference_now) {
+    let raw_until = match resolve_time(until_expr, reference_now) {
         Ok(value) => value,
         Err(error) => return Reply::error(400, error),
     };
+    // Both pinned oracles reject a zero-width window with HTTP 400 and swap
+    // reversed bounds before querying.
+    if raw_from == raw_until {
+        return Reply::error(400, "Invalid empty time range");
+    }
+    let from = raw_from.min(raw_until);
+    let mut until = raw_from.max(raw_until);
     // Contract DROP-TIME-03: future-dated samples must never be visible
     // through render queries, regardless of whether ingest stored them.
     if until > reference_now {
