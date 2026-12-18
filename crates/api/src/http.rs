@@ -489,7 +489,6 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
         from,
         until,
         state.config.default_step_seconds,
-        None,
         state.config.max_range_seconds,
     ) {
         Ok(window) => window,

@@ -43,6 +43,14 @@ contract clause or behavioural evidence change.
 | `DROP-CFG-01` | Reference go-carbon configuration accepted. | none (out of scope for this component) | none | none | Owned by go-carbon-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 | `DROP-CFG-02` | Unsupported go-carbon configuration rejected. | none (out of scope for this component) | none | none | Owned by go-carbon-rs — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities). | **Out of scope** |
 
+The BRO-36 expanded function library and consolidation / `maxDataPoints`
+contract clause (`docs/functions.md`, clause id `DROP-FN-08`) extends the
+v0.1.0 starter set beyond this table's 23 starter clauses. It is
+**Tested (proof pending)** via the 121-case graphite-web 1.1.10 oracle parity
+fixture (`fixtures/oracle/functions.json`, `crates/api/tests/oracle_function_parity.rs`)
+and model-only Lean theorems in `GraphiteApiProofs/FunctionsLibrary.lean`; it
+is not a v0.1.0 contract clause row until the parent contract revision lands.
+
 Model-level Lean citations are **model scope only** and do not satisfy
 **Proven drop-in** without a machine-checked refinement proof linked to the
 Rust source. Conformance is executable evidence, not proof.

@@ -26,9 +26,17 @@
   at the first bucket containing an in-window sample (leading empty steps are
   not emitted) and continues through `until`, with missing buckets rendered as
   `null`. Empty windows produce no series.
-- **Consolidation** — when `maxDataPoints` forces a larger step, points are
-  averaged per bucket; the step is rounded up to a multiple of the default
-  step.
+- **Consolidation / `maxDataPoints`** — applied to JSON output after all
+  target functions evaluate (graphite-web 1.1.10 `renderViewJson`). Each series
+  carries a consolidation function (default `average`; `consolidateBy`/
+  `cumulative` set `sum`, `average`/`avg`, `avg_zero`, `min`, `max`, `first`,
+  `last`). In-place/copy transforms preserve it; aggregators reset it to
+  `average`. `maxDataPoints` uses the global start/end across all rendered
+  series, nudges each series start so buckets align, drops
+  `valuesPerPoint - 1` leading values, emits the final partial chunk, and
+  treats `maxDataPoints == 1` as a single whole-series bucket. `msgpack`/`csv`
+  ignore `maxDataPoints`, matching the JSON-path oracle. The normative clause
+  is [`docs/functions.md` section 3](functions.md#3-contract-clause-consolidate--maxdatapoints).
 - **Time expressions** — absolute Unix seconds, `now`, `now-1h`, `-1h`,
   `-3600`, `+30s`; units `s/m/h/d/w/mo/y` (and long names).
 - **JSON render** — `[{"target": ..., "datapoints": [[value, timestamp], ...], "tags": {...}}]`.
@@ -83,9 +91,12 @@ Canonical names follow Graphite formatting:
    canonical tagged series both exist in ClickHouse and share a timestamp, the
    bucket average is emitted instead of last-write-wins; canonicalizing on
    ingest avoids this.
-4. **No response cache**, **no image/PNG rendering**, **no graphical
-   functions**, and **no non-starter function catalog** beyond the table in
-   the README.
+4. **No response cache** and **no image/PNG rendering**. The claimed function
+   library beyond the starter set is listed with parity evidence in
+   [`docs/functions.md`](functions.md); graphical/pass-through formatting
+   functions and the remaining deferred registry entries are documented there.
+   Regex functions use Rust's `regex` engine (no pattern backreferences or
+   look-around; replacement backreferences are translated).
 5. **Storage retention** (`DROP-STO-02`) is enforced by the ingest/storage
    port at write time; the API serves whatever ClickHouse exposes inside the
    requested non-future window. The demo ClickHouse TTL remains asynchronous

@@ -356,7 +356,6 @@ pub fn align_window(
     from: i64,
     until: i64,
     default_step_seconds: u64,
-    max_data_points: Option<u64>,
     max_range_seconds: i64,
 ) -> Result<Window, String> {
     let start = from.min(until);
@@ -372,12 +371,10 @@ pub fn align_window(
             max_range_seconds
         ));
     }
-    let mut step = default_step;
-    if let Some(max_points) = max_data_points.filter(|value| *value > 0) {
-        let needed = ((end - start) as u64).div_ceil(max_points);
-        let aligned = needed.div_ceil(step) * step;
-        step = step.max(aligned);
-    }
+    // `maxDataPoints` is a render-stage JSON consolidation (graphite-web
+    // renderViewJson), not a query-grid step. The grid always uses the
+    // default step.
+    let step = default_step;
     let step_i = step as i64;
     let aligned_from = start.div_euclid(step_i) * step_i;
     let mut aligned_until = end.div_euclid(step_i) * step_i;
@@ -727,7 +724,7 @@ mod tests {
     fn aligns_windows_with_exclusive_from_and_inclusive_until() {
         // Graphite-web contract example: samples at -240..0, query from=-240
         // until=0 yields grid -180,-120,-60,0.
-        let window = align_window(-240, 0, 60, None, 86_400).unwrap();
+        let window = align_window(-240, 0, 60, 86_400).unwrap();
         assert_eq!(window.from, -240);
         assert_eq!(window.until, 0);
         assert_eq!(window.step, 60);
@@ -745,24 +742,27 @@ mod tests {
     }
 
     #[test]
-    fn consolidates_onto_epoch_steps_and_respects_max_data_points() {
-        let window = align_window(101, 701, 60, Some(5), 86_400).unwrap();
-        assert_eq!(window.from, 0);
-        assert_eq!(window.until, 600);
-        assert_eq!(window.step, 120);
-        assert_eq!(window.slot_count(), 5);
+    fn aligns_windows_onto_epoch_steps_without_grid_override() {
+        // maxDataPoints no longer alters the query grid; it is applied to the
+        // rendered JSON after function evaluation.
+        let window = align_window(101, 701, 60, 86_400).unwrap();
+        assert_eq!(window.from, 60);
+        assert_eq!(window.until, 660);
+        assert_eq!(window.step, 60);
+        assert_eq!(window.slot_count(), 10);
 
         let grid = grid_from_points(
-            &[(60, 1.0), (180, 2.0)],
+            &[(60, 1.0), (120, 2.0), (240, 3.0)],
             window.from,
             window.until,
             window.step,
         )
         .unwrap();
-        // 60 aligns up to 120 (the first grid point), 180 aligns up to 240.
+        // The sample exactly at `from` (60) is excluded; the grid starts at 120.
         assert_eq!(grid.start, 120);
-        assert_eq!(grid.values[0], Some(1.0));
-        assert_eq!(grid.values[1], Some(2.0));
+        assert_eq!(grid.values[0], Some(2.0));
+        assert_eq!(grid.values[1], None);
+        assert_eq!(grid.values[2], Some(3.0));
     }
 
     #[test]

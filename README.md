@@ -84,6 +84,43 @@ Approved contract set (`graphite-rs-stack/docs/contract/functions.md`):
 | `seriesByTag` | Equality tag predicates; returns canonical tagged series and `tags` maps. |
 | `minSeries` (plus `sum`/`avg`/`max`/`min` aliases) | Stack golden-fixture function set. |
 
+#### Function library beyond the starter set (`api.functions`)
+
+The prioritized inventory, usage rationale, registry accounting (90/154
+graphite-web 1.1.10 entries claimed), and parity evidence are in
+[`docs/functions.md`](docs/functions.md). Newly claimed functions:
+
+`aliasSub`, `aliasByMetric`, `substr`, `scaleToSeconds`, `offsetToZero`, `pow`,
+`squareRoot`, `invert`, `absolute`, `log` (`logarithm`), `round`, `perSecond`,
+`integral`, `delay`, `interpolate`, `changed`, `isNonNull`, `cumulative`,
+`consolidateBy`, `movingSum`, `movingMin`, `movingMax`, `movingMedian`,
+`multiplySeries`, `stddevSeries`, `rangeOfSeries`, `countSeries`,
+`percentileOfSeries`, `powSeries`, `asPercent` (`pct`), `divideSeriesLists`,
+`aggregate`, `aggregateWithWildcards`, `sumSeriesWithWildcards`,
+`averageSeriesWithWildcards`, `multiplySeriesWithWildcards`, `filterSeries`,
+`maximumAbove`, `minimumAbove`, `maximumBelow`, `minimumBelow`,
+`currentAbove`, `currentBelow`, `averageAbove`, `averageBelow`, `highest`,
+`lowest`, `highestCurrent`, `highestMax`, `highestAverage`, `lowestCurrent`,
+`lowestAverage`, `sortBy`, `sortByName`, `sortByTotal`, `sortByMaxima`,
+`sortByMinima`, `mostDeviant`, `nPercentile`, `removeAboveValue`,
+`removeBelowValue`, `removeAbovePercentile`, `removeBelowPercentile`,
+`exclude`, `grep`, `limit`, `fallbackSeries`, `removeEmptySeries`, `group`,
+`groupByNode`, `groupByNodes`. `transformNull` additionally accepts
+graphite-web's `referenceSeries` third argument.
+
+Each claimed function is parity-tested against graphite-web 1.1.10 by
+[`crates/api/tests/oracle_function_parity.rs`](crates/api/tests/oracle_function_parity.rs)
+over [`fixtures/oracle/functions.json`](fixtures/oracle/functions.json)
+(121 cases, including `maxDataPoints` pipeline cases), regenerated with
+[`scripts/oracle_parity.py`](scripts/oracle_parity.py) from the pinned
+graphite-web 1.1.10 source. The
+`consolidate`/`maxDataPoints` contract clause is in
+[`docs/functions.md` section 3](docs/functions.md#3-contract-clause-consolidate--maxdatapoints):
+consolidation is a post-evaluation JSON render stage, per-series
+`consolidateBy`/`cumulative` state propagates through transforms and resets at
+aggregators, and `maxDataPoints` buckets match graphite-web's alignment and
+last-partial-chunk rules.
+
 Tag handling normalizes on read: stored metric names with `;k=v` segments are
 parsed, keys are sorted lexicographically, repeated keys keep the last value,
 malformed segments (no `key=value`) are dropped from discovery and render, and
@@ -343,7 +380,8 @@ and the
 | `summarize` (`DROP-FN-05`) | Yes | Epoch-aligned buckets, non-empty emission, exact spaced name | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`summarize_contract_example`, name theorem) contract examples only; conformance [`function-summarize`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-summarize); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | Tags / `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Yes | Canonical sorted names, last duplicate wins, invalid segment rejected, `tags` includes `name`, direct canonical query | Model scope only: [`Tags.lean`](proofs/lean/GraphiteApiProofs/Tags.lean) (concrete contract examples + general `Nat` insertion-sort proof; general String last-write-wins not formalized); integration tests; conformance [`tags-normalization`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/tags-normalization); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | Future clipping (`DROP-TIME-03`) | Yes | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped) (with ingest rejection + API clamp); not Lean-modeled in this repo | **Tested (proof pending)** |
-| `maxDataPoints` | Yes | Step consolidation aligned to default step | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); unit + live verification (`maxDataPoints=5`) | **Out of scope** |
+| `consolidateBy` / `maxDataPoints` (`DROP-FN-08`) | Yes | Post-evaluation JSON consolidation: per-series `sum`/`average`/`avg_zero`/`min`/`max`/`first`/`last`, `consolidateBy`/`cumulative`, global range + nudge alignment, `maxDataPoints == 1` special case | Contract clause in [`docs/functions.md`](docs/functions.md#3-contract-clause-consolidate--maxdatapoints); oracle parity cases `mdp-*` in [`fixtures/oracle/functions.json`](fixtures/oracle/functions.json) and [`oracle_function_parity.rs`](crates/api/tests/oracle_function_parity.rs); HTTP test `render_max_data_points_consolidates_after_functions`; live check in [`scripts/verify_live.py`](scripts/verify_live.py) | **Tested (proof pending)** |
+| Function library beyond starter set (`api.functions`) | Yes (graphite-web 1.1.10; 90/154 registry entries claimed) | 72 new functions/aliases plus `transformNull` `referenceSeries`; see [`docs/functions.md`](docs/functions.md#2-claimed-functions-and-aliases) for the claimed function list, deferred inventory, and rationale | 121-case graphite-web oracle parity fixture [`fixtures/oracle/functions.json`](fixtures/oracle/functions.json) + [`oracle_function_parity.rs`](crates/api/tests/oracle_function_parity.rs); model-level Lean in [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean); `cargo test --workspace` | **Tested (proof pending)** |
 | Msgpack / CSV formats | Yes | Field names and CSV escaping implemented | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); integration tests; live msgpack find | **Out of scope** |
 | Graphite `/metrics` discovery | Yes | `query` required (`400` without), JSON/msgpack find, `/metrics/expand`, `/version` | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) (metrics/find APIs); unit/integration tests; live verification | **Out of scope** |
 | Prometheus listener | No (additive) | Contract names/labels/buckets, dedicated `PROMETHEUS_ADDR`, initialized functions/routes, unknown → `other` | Additive — not oracle parity; [`metrics.rs`](crates/api/src/metrics.rs) unit tests; integration test; live verification; stack `metric_smoke.py` compatible | **Tested (proof pending)** |

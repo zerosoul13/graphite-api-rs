@@ -218,7 +218,6 @@ fn mock_clickhouse_round_trip_and_parameter_safety() {
     assert!(query_url.contains("param_m1=golden.gauge.memory"));
 }
 
-
 #[test]
 fn render_max_data_points_consolidates_after_functions() {
     let (url, _log) = spawn_mock_clickhouse();

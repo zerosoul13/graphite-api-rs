@@ -3,9 +3,10 @@
 Project: [`proofs/lean/`](../proofs/lean) — builds with `lake build`
 (toolchain `leanprover/lean4:v4.37.1`, no external dependencies).
 
-Status on 2026-12-17: `lake build` succeeds for
-`GraphiteApiProofs.Grid`, `GraphiteApiProofs.Functions`, and
-`GraphiteApiProofs.Tags` (11 jobs, no `sorry`).
+Status on 2026-12-18: `lake build` succeeds for
+`GraphiteApiProofs.Grid`, `GraphiteApiProofs.Functions`,
+`GraphiteApiProofs.FunctionsLibrary`, and `GraphiteApiProofs.Tags`
+(13 jobs, no `sorry`).
 
 **Proof level: model only.** These proofs are properties of the Lean model and
 contract examples. **Implementation refinement — that the Rust code refines these
@@ -59,6 +60,17 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
 | `moving_average_profile_divergence` | `DROP-FN-06` | The first step differs between the `graphite-web` and legacy `graphite-api` profiles. |
 | `summarize_contract_example`, `summarize_name_contract_example` | `DROP-FN-05` | Epoch-aligned 2-minute buckets emit `[(-240, 210), (-120, 225), (0, 130)]` and the exact spaced name. |
 
+### `GraphiteApiProofs/FunctionsLibrary.lean` (`DROP-FN-08`, BRO-36)
+
+| Theorem | Contract clause | Meaning |
+| --- | --- | --- |
+| `multiplyAt_*`, `rangeOf_contract_example` | `DROP-FN-08` | Extra combine functions: missing operands, single-present range, null range. |
+| `asPercent_contract_examples` | `DROP-FN-08` | Percentage of present values; missing/zero denominators yield `none`. |
+| `absolute_contract_example`, `scaleToSeconds_contract_example`, `integral_contract_example`, `changed_contract_example`, `isNonNull_contract_example`, `delay_contract_example` | `DROP-FN-08` | Value transforms preserve gaps and follow graphite-web examples. |
+| `movingSum_contract_example`, `movingMin_contract_example`, `movingMax_contract_example`, `movingMedian_contract_example` | `DROP-FN-08` | Trailing-window sum/min/max and even-window median on the `graphite-web` profile. |
+| `filter_operator_contract_example`, `percentile50_contract_example` | `DROP-FN-08` | Filter comparison operators and non-interpolating NIST 50th percentile selection. |
+| `consolidate_bucket_contract_examples`, `consolidate_chunks_contract_example`, `mdp_nudge_aligned_example`, `mdp_sum_pipeline_contract_example`, `cumulative_is_sum` | `DROP-FN-08` | Consolidation functions (`sum`, `average`, `avg_zero`, `min`, `max`, `first`, `last`), final partial chunk, `maxDataPoints` nudge, pipeline example, `cumulative` alias. |
+
 ### `GraphiteApiProofs/Tags.lean`
 
 | Theorem | Contract clause | Meaning |
@@ -91,7 +103,10 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
 - `divideSeries`, `minSeries`, `seriesByTag` selection logic, and `aliasByNode`
   for arbitrary inputs beyond the checked examples (tested in Rust; not
   generally proven in Lean).
-- `maxDataPoints` step selection/consolidation.
+- `maxDataPoints` alignment/chunking beyond the concrete model examples in
+  `FunctionsLibrary.lean`; the Rust implementation also applies the graphite-web
+  global-range rule and per-series consolidation-function propagation, which are
+  covered by the oracle parity fixture and HTTP tests.
 - `xFilesFactor` thresholds beyond the trailing-window first-point case.
 - Query-time clipping of future-dated samples (`DROP-TIME-03` at the render
   boundary) beyond the Rust unit/conformance tests; the ingest-side future and

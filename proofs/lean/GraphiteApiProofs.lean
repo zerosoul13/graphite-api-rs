@@ -1,3 +1,4 @@
 import GraphiteApiProofs.Grid
 import GraphiteApiProofs.Functions
+import GraphiteApiProofs.FunctionsLibrary
 import GraphiteApiProofs.Tags
