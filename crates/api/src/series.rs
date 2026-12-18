@@ -2,9 +2,10 @@
 //! and Graphite tag canonicalization.
 //!
 //! Grid semantics follow Graphite-web / Whisper (`(from, until]`): the lower
-//! bound is exclusive and the upper bound is inclusive. A rendered series
-//! starts at the first stored sample strictly after `from` and continues
-//! through `until`, with `null` for missing steps.
+//! bound is exclusive and the upper bound is inclusive. An existing series is
+//! emitted on the full aligned grid: it starts at the first step-aligned slot
+//! strictly after `from`, continues through `until`, and emits `null` for
+//! missing steps (including leading steps before the first stored sample).
 
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -404,9 +405,13 @@ pub struct GridValues {
 /// Build the rendered grid for a set of raw points.
 ///
 /// Points are restricted to `(from, until]` where `from` is exclusive and
-/// `until` is inclusive (both aligned to `step`). The grid begins at the first
-/// bucket containing a point and continues through `until`; missing buckets
-/// become `None`. Returns `None` when no points fall in the window.
+/// `until` is inclusive (both aligned to `step`). The grid spans the full
+/// aligned window: it starts at `from + step` (the first step-aligned slot
+/// strictly after `from`) and continues through `until`; missing buckets,
+/// including leading ones before the first stored sample, become `None`.
+/// An empty `points` slice therefore yields an all-`null` grid for an existing
+/// series rather than no grid. Returns `None` only for an empty/invalid window
+/// or when the grid exceeds [`MAX_DATA_POINTS`].
 pub fn grid_from_points(
     points: &[(i64, f64)],
     from: i64,
@@ -416,34 +421,37 @@ pub fn grid_from_points(
     if until <= from || step == 0 {
         return None;
     }
+    let start = from.checked_add(step as i64)?;
+    if start > until {
+        return None;
+    }
+    let slot_count = ((until - start) as u64 / step) as usize + 1;
+    if slot_count > MAX_DATA_POINTS {
+        return None;
+    }
     let mut buckets: BTreeMap<i64, (f64, u32)> = BTreeMap::new();
     for (timestamp, value) in points {
         if *timestamp <= from || *timestamp > until {
             continue;
         }
         let bucket = align_up(*timestamp, step);
-        if bucket > until {
+        if bucket < start || bucket > until {
             continue;
         }
         let entry = buckets.entry(bucket).or_insert((0.0, 0));
         entry.0 += *value;
         entry.1 += 1;
     }
-    let first = *buckets.keys().next()?;
-    let slot_count = ((until - first) as u64 / step) as usize + 1;
-    if slot_count > MAX_DATA_POINTS {
-        return None;
-    }
     let mut values = vec![None; slot_count];
     for (bucket, (sum, count)) in buckets {
-        let index = ((bucket - first) as u64 / step) as usize;
+        let index = ((bucket - start) as u64 / step) as usize;
         if index < values.len() && count > 0 {
             values[index] = Some(sum / count as f64);
         }
     }
     Some(GridValues {
-        start: first,
-        end: first + slot_count as i64 * step as i64,
+        start,
+        end: start + slot_count as i64 * step as i64,
         step,
         values,
     })
@@ -725,8 +733,8 @@ mod tests {
         assert_eq!(grid.start, -180);
         assert_eq!(grid.end, 60);
         assert_eq!(grid.values, vec![Some(12.0), Some(13.0), Some(14.0), None]);
-        // A sample exactly at `from` is excluded; the grid starts at the first
-        // strictly-after sample.
+        // A sample exactly at `from` is excluded; the aligned grid starts on
+        // the first slot strictly after `from`.
         assert_eq!(grid.values[0], Some(12.0));
     }
 
@@ -745,21 +753,49 @@ mod tests {
             window.step,
         )
         .unwrap();
-        // 60 aligns up to 120 (the first grid point), 180 aligns up to 240.
+        // 60 aligns up to 120 (the first grid point), 180 aligns up to 240;
+        // the full 120..600 window is emitted with trailing nulls.
         assert_eq!(grid.start, 120);
-        assert_eq!(grid.values[0], Some(1.0));
-        assert_eq!(grid.values[1], Some(2.0));
+        assert_eq!(grid.values, vec![Some(1.0), Some(2.0), None, None, None]);
     }
 
     #[test]
-    fn empty_window_returns_no_grid() {
-        assert!(grid_from_points(&[], -300, 0, 60).is_none());
-        assert!(grid_from_points(&[(-420, 1.0)], -300, 0, 60).is_none());
+    fn empty_window_emits_aligned_null_grid() {
+        // An existing series over an empty-data window keeps the full aligned
+        // grid with null values, matching both pinned oracles.
+        let grid = grid_from_points(&[], -300, 0, 60).unwrap();
+        assert_eq!(grid.start, -240);
+        assert_eq!(grid.end, 60);
+        assert_eq!(grid.values, vec![None; 5]);
+        let outside = grid_from_points(&[(-420, 1.0)], -300, 0, 60).unwrap();
+        assert_eq!(outside.start, -240);
+        assert_eq!(outside.values, vec![None; 5]);
+        // A zero-length or reversed aligned window has no grid.
+        assert!(grid_from_points(&[], 0, 0, 60).is_none());
+        assert!(grid_from_points(&[], 60, 0, 60).is_none());
+        // Unaligned bounds still span the aligned slots from the first slot
+        // after `from` through the last slot not after `until`.
+        let window = align_window(61, 281, 60, None, 86_400).unwrap();
+        let unaligned = grid_from_points(&[], window.from, window.until, window.step).unwrap();
+        assert_eq!(unaligned.start, 120);
+        assert_eq!(unaligned.values.len(), 3); // 120, 180, 240
+        // A single collapsed step (the oracle includes the next aligned slot).
+        let window = align_window(250, 290, 60, None, 86_400).unwrap();
+        let single = grid_from_points(&[], window.from, window.until, window.step).unwrap();
+        assert_eq!(single.start, 300);
+        assert_eq!(single.values, vec![None]);
         // A stored non-finite sample still creates the grid slot; render
         // serialization normalizes it to null (matching Graphite-web).
         let grid = grid_from_points(&[(-240, f64::NAN)], -300, 0, 60).unwrap();
         assert_eq!(grid.start, -240);
         assert!(grid.values[0].is_some_and(f64::is_nan));
+    }
+
+    #[test]
+    fn leading_gap_is_emitted_as_leading_nulls() {
+        let grid = grid_from_points(&[(-180, 5.0), (-120, 7.0)], -300, 0, 60).unwrap();
+        assert_eq!(grid.start, -240);
+        assert_eq!(grid.values, vec![None, Some(5.0), Some(7.0), None, None]);
     }
 
     #[test]

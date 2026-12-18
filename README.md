@@ -1,11 +1,11 @@
 # graphite-api-rs
 
-> **Status: `Partial slice`** — Oracle: `graphite-web` v`1.1.10` (`6d5d845303eba9d1a2feeec58176420543374991`). Proof last verified `2026-12-17`. Query/render/tag slice passes conformance; Lean proofs are model scope only, so implementation refinement is pending and no capability is Proven drop-in.
+> **Status: `Partial slice`** — Oracle: `graphite-web` v`1.1.10` (`6d5d845303eba9d1a2feeec58176420543374991`). Proof last verified `2026-12-18`. Query/render/tag slice passes conformance; Lean proofs are model scope only, so implementation refinement is pending and no capability is Proven drop-in.
 
 Rust port of the `graphite-api` query/render surface backed by ClickHouse, for
 the Brownfield Graphite golden-signal slice (BRO-4). The legacy `graphite-api`
 oracle profile is pinned at v`1.1.3` (`00a0e5bae2c03b9b824b6e22341525ef7ee0a91c`)
-by the approved drop-in contract v0.1.0
+by the approved drop-in contract v0.3.0
 (`graphite-rs-stack/docs/contract/drop-in.md`). The implemented query/render/tag
 surface passes every conformance signal applicable to its claimed capabilities. The
 core grid, starter function, legacy `movingAverage`, and tag contract behaviors are
@@ -38,12 +38,18 @@ No row in this repository is currently **Proven drop-in**.
     optional `maxDataPoints`, optional absolute `now`.
   - `POST` with `application/x-www-form-urlencoded` is accepted for the same
     endpoints.
-  - Graphite-web grid semantics `(from, until]`: the lower bound is exclusive,
-    the upper bound is inclusive, a series starts at the first stored sample
-    strictly after `from`, missing steps render as `null`, and the grid
-    continues through `until`. Empty windows return no series.
+  - Graphite-web grid semantics `(from, until]`: the lower bound is
+    exclusive, the upper bound is inclusive, and an existing series renders on
+    the full aligned grid from the first step-aligned slot strictly after
+    `from` through `until`. Missing and leading steps render as `null`; an
+    existing series over a window with no samples returns the aligned (all
+    `null`) grid rather than `[]`. Unknown metrics, windows entirely in the
+    future, or windows entirely beyond `RETENTION_SECONDS` return `[]`.
   - Future clipping (`DROP-TIME-03`): `until` is clamped to the reference
     wall-clock `now`; windows starting after `now` return `[]`.
+  - Retention bounds (`DROP-API-02`, `DROP-STO-02`): the render fetch mirrors
+    Whisper's retention check using `RETENTION_SECONDS` (default 24 hours);
+    windows crossing the retention boundary are clipped to it.
 - `GET /metrics/find?query=...&format=json|msgpack` — path discovery returning
   `path`, `is_leaf`, and `intervals` (msgpack shape consumed by graphite-web's
   remote finder).
@@ -55,13 +61,10 @@ No row in this repository is currently **Proven drop-in**.
 - `GET /version` — API version string.
 - `GET /healthz`, `GET /readyz` on the Graphite port (`9112`-style Prometheus
   listener also serves `/health` and `/healthz`).
-- **graphite-web remote-storage compatibility** — graphite-web's `RemoteReader`
-  requests raw series with `local=1`/`noCache=1` and evaluates Graphite
-  functions locally, expecting each fetched series aligned to the requested
-  grid with leading `null`s (which graphite-web trims for its final output).
-  Requests carrying `local=1` or `noCache=1` therefore receive leading-null
-  padding back to the first grid slot after `from`; direct API/conformance
-  requests keep the contract `DROP-API-02` first-in-window-sample start.
+- **graphite-web remote-storage compatibility** — every render response is now
+  aligned to the requested grid with leading `null`s, so graphite-web's
+  `RemoteReader` (`local=1`/`noCache=1`) and direct API/conformance clients
+  observe the same `DROP-API-02` grid shape.
 
 ### Starter functions
 
@@ -80,7 +83,7 @@ Approved contract set (`graphite-rs-stack/docs/contract/functions.md`):
 | `nonNegativeDerivative` | First step null, increase yields delta, decrease yields null (optional max/min arguments supported). |
 | `divideSeries` | Dividend list divided by a single divisor series. |
 | `movingAverage` | Trailing window including the current step on the default `graphite-web` profile; `GRAPHITE_API_PROFILE=graphite-api` selects the pinned legacy one-step-lag override. |
-| `summarize` | Epoch-aligned interval buckets; `sum`, `avg`, `min`, `max`, `last`; emits only non-empty buckets. |
+| `summarize` | Epoch-aligned interval buckets spanning the aligned grid; `sum`, `avg`, `min`, `max`, `last`; empty and trailing buckets emit `null`. |
 | `seriesByTag` | Equality tag predicates; returns canonical tagged series and `tags` maps. |
 | `minSeries` (plus `sum`/`avg`/`max`/`min` aliases) | Stack golden-fixture function set. |
 
@@ -145,6 +148,7 @@ the binary is swappable):
 | `PROMETHEUS_ADDR` | `0.0.0.0:9112` | Dedicated Prometheus listener; empty string falls back to serving Prometheus on `HTTP_ADDR/metrics` |
 | `DEFAULT_STEP_SECONDS` | `60` | Must be > 0 |
 | `MAX_RANGE_SECONDS` | `2678400` (31 days) | Must be > 0 |
+| `RETENTION_SECONDS` | `86400` (24 hours) | Must be > 0; Whisper-compatible render window bound |
 | `GRAPHITE_API_PROFILE` | `graphite-web` | `graphite-web` or `graphite-api` (legacy `movingAverage` override) |
 
 Legacy `graphite-api` YAML/Python configuration files are not parsed. Setting
@@ -327,20 +331,20 @@ and the
 
 | Capability | Oracle (pinned version) | Rust | Evidence | Status |
 | --- | --- | --- | --- | --- |
-| Render grid (`DROP-API-02`) | Yes | `(from, until]` membership, first-sample start, trailing null padding, empty window → no series | Model scope only: [`Grid.lean`](proofs/lean/GraphiteApiProofs/Grid.lean) theorems (`from_excluded`, `until_included`, `grid_head`, `grid_last_mem`, `renderValuesOf_get`); unit tests; conformance [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge) and `function-*`; BRO-48 adversarial corpus: pinned Graphite-web 1.1.10 / graphite-api 1.1.3 emit leading nulls from the aligned `from` slot and one null point for an existing series in an empty-data window, conflicting with contract §4.5; tracked in BRO-49 | **Partial** |
+| Render grid (`DROP-API-02`) | Yes | Aligned `(from, until]` grid from the first aligned slot after `from`; leading/trailing `null` padding; existing series over an empty-data window returns the aligned `null` grid; future/out-of-retention windows return `[]` | Model scope only: [`Grid.lean`](proofs/lean/GraphiteApiProofs/Grid.lean) theorems (`from_excluded`, `until_included`, `grid_head`, `grid_last_mem`, `renderValuesOf_get`, `grid_length`, `empty_data_window_renders_aligned_nulls`); unit tests; conformance [`plaintext-gauge`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/plaintext-gauge) and `function-*`; BRO-49 aligned the grid with both pinned Graphite-web 1.1.10 / graphite-api 1.1.3 (adversarial `raw-leading-gap`, `raw-no-samples-window`, stack cases) | **Tested (proof pending)** |
 | JSON response shape (`DROP-API-01`, `DROP-API-03`) | Yes | `target`, `datapoints` as `[value, timestamp]`, strictly increasing timestamps | Model scope only: [`Grid.lean`](proofs/lean/GraphiteApiProofs/Grid.lean) (`grid_strictMono`, `renderValuesOf_length`); integration tests [`http_integration.rs`](crates/api/tests/http_integration.rs); conformance | **Tested (proof pending)** |
 | `sumSeries` / `averageSeries` / `maxSeries` (`DROP-FN-01`) | Yes | Missing operands ignored; aligned combine values | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`sumAt_*`, `averageAt_*`, `maxAt_*`, `combine_contract_example`); golden fixture; conformance [`function-combine`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-combine) | **Tested (proof pending)** |
 | `minSeries` | Yes | Missing operands ignored | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`minAt_*`); golden fixture; live run | **Tested (proof pending)** |
 | `diffSeries` (`DROP-FN-01`) | Yes | Both present → `a-b`; first missing + second present → second unchanged | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`diffAt_pinned_edge`, `combine_contract_example`); conformance [`function-combine`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-combine) | **Tested (proof pending)** |
 | `scale`, `offset` (`DROP-FN-02`) | Yes | Nulls preserved, present values transformed, canonical names | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`scale_*`, `offset_*`); golden fixture; conformance [`function-transforms`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-transforms); BRO-48 adversarial corpus covers `%g` name formatting (`1e+06`, `1e-06`) and `0.0`/negative/overflow transforms | **Tested (proof pending)** |
 | `aliasByNode`, `alias` (`DROP-FN-02`) | Yes | Node selection / replacement names | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`alias_by_node_contract_example`, `alias_contract_example`) concrete examples only, no general theorem; conformance [`function-transforms`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-transforms); BRO-48 adversarial corpus: out-of-range node returns 200 with empty target in graphite-web, 500 in graphite-api, 400 in Rust (BRO-50); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) and BRO-50 | **Partial** |
-| `keepLastValue`, `transformNull` (`DROP-FN-03`) | Yes | Carry forward / replace missing, leading nulls preserved | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (general `keepLastGo_*`, `transformNull_*`); conformance [`function-gaps`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-gaps); BRO-48 adversarial corpus shows leading-window null slots are dropped by the DROP-API-02 grid trim, so leading-null preservation diverges from both oracles when the first sample is after `from+step`; tracked in BRO-49 | **Partial** |
+| `keepLastValue`, `transformNull` (`DROP-FN-03`) | Yes | Carry forward / replace missing steps on the aligned grid; leading grid nulls stay null for `keepLastValue` and become the replacement for `transformNull` | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`keepLastGo_*`, `transformNull_*`, `keepLastGo_leading_none`, `transform_null_leading_none`); conformance [`function-gaps`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-gaps); BRO-49 adversarial gap cases match both pinned oracles | **Tested (proof pending)** |
 | `derivative` | Yes | First-order difference | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`derivative_contract_example`) concrete example only; golden fixture; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | `nonNegativeDerivative` (`DROP-FN-04`) | Yes | First null, increase delta, reset null | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`nonNeg_*`); golden fixture; conformance [`function-counter`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-counter) | **Tested (proof pending)** |
 | `divideSeries` | Yes | Dividend list ÷ one divisor series | [Golden fixture](fixtures/golden/functions.json); [live verification](scripts/verify_live.py); no Lean model yet | **Tested (proof pending)** |
 | `movingAverage` (`DROP-FN-06`, graphite-web) | Yes | Trailing window including current step; xFilesFactor | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`moving_average_first_point`, `moving_average_contract_example`) first-point rule and contract example only, general xFilesFactor behavior unproven; golden fixture; conformance [`function-moving-average`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-moving-average); BRO-48 adversarial corpus: non-positive window arguments return 200 in both oracles while Rust returns 400 (BRO-50); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) and BRO-50 | **Partial** |
 | `movingAverage` (legacy `graphite-api` override) | Yes (legacy `graphite-api` profile: one-step lag) | First null and one-step lag via `GRAPHITE_API_PROFILE=graphite-api` | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`moving_average_legacy_contract_example`, `moving_average_profile_divergence`) contract example only; conformance legacy-profile run; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
-| `summarize` (`DROP-FN-05`) | Yes | Epoch-aligned buckets, non-empty emission, exact spaced name | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`summarize_contract_example`, name theorem) contract examples only; conformance [`function-summarize`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-summarize); BRO-48 adversarial corpus: both oracles emit null buckets spanning the aligned grid (including trailing nulls) instead of only non-empty buckets; tracked in BRO-49 and [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
+| `summarize` (`DROP-FN-05`) | Yes | Epoch-aligned buckets spanning the aligned grid, including empty and trailing `null` buckets, exact spaced name | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`summarize_contract_example`, `summarize_trailing_null_bucket`, `summarize_empty_bucket`, name theorem) contract examples only; conformance [`function-summarize`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-summarize); BRO-49 adversarial summarize cases match both pinned oracles; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Tested (proof pending)** |
 | Tags / `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Yes | Canonical sorted names, last duplicate wins, invalid segment rejected, `tags` includes `name`, direct canonical query | Model scope only: [`Tags.lean`](proofs/lean/GraphiteApiProofs/Tags.lean) (concrete contract examples + general `Nat` insertion-sort proof; general String last-write-wins not formalized); integration tests; conformance [`tags-normalization`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/tags-normalization); BRO-48 adversarial corpus verifies implicit `name` tag on untagged series and function argument tags (`scale`/`offset`/`transformNull`/`derivative`/`nonNegativeDerivative`/`movingAverage`/`summarize`, `aggregatedBy`); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | Future clipping (`DROP-TIME-03`) | Yes | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped) (with ingest rejection + API clamp); not Lean-modeled in this repo | **Tested (proof pending)** |
 | `maxDataPoints` | Yes | Step consolidation aligned to default step | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); unit + live verification (`maxDataPoints=5`) | **Out of scope** |
@@ -351,7 +355,7 @@ and the
 | Config compatibility | Yes (`graphite-api` env contract) | Env contract matches demo stack; invalid values fail fast; `GRAPHITE_API_CONFIG` rejected clearly; profile switch | Config unit tests; legacy YAML/Python config shapes not supported; no Lean model; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Yes (stack oracle) | Owned by ingest/go-carbon port; conformance passes against the stack's interim ingest with `RETENTION_SECONDS=86400` | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
 | Config check signals (`DROP-CFG-*`) | Yes (go-carbon oracle) | Owned by go-carbon port; skipped by the API target | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
-| graphite-web remote storage | Yes (graphite-web `RemoteReader`, `local=1`/`noCache=1`) | Leading-null grid alignment so locally evaluated functions match golden outputs | Outside the starter contract — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); local graphite-web 1.2.1-pre2 check: `12/12` golden targets match end to end | **Out of scope** |
+| graphite-web remote storage | Yes (graphite-web `RemoteReader`, `local=1`/`noCache=1`) | Universal aligned grid with leading nulls matches what `RemoteReader` expects, so locally evaluated functions match golden outputs | Outside the starter contract — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); local graphite-web 1.2.1-pre2 check: `12/12` golden targets match end to end | **Out of scope** |
 | Stack Compose / Grafana e2e | Yes (full containerized stack) | Local native graphite-web path verified (`12/12` golden targets); full Compose + Grafana not executable in this environment; wired in `graphite-rs-stack` CI | Local native verification; tracked in [stack #4](https://github.com/zerosoul13/graphite-rs-stack/issues/4) | **Partial** |
 
 ## Known gaps and deviations
@@ -365,7 +369,7 @@ and the
    `GRAPHITE_API_CONFIG` is rejected explicitly and environment configuration is
    used. The legacy `movingAverage` override is available via
    `GRAPHITE_API_PROFILE=graphite-api`.
-3. **graphite-web remote fetch padding** — the API pads leading `null`s only when `local=1` or `noCache=1` is present (graphite-web `RemoteReader`). Direct Graphite render clients and the conformance suite never receive that padding.
+3. **Aligned grid for all clients** — render responses emit the full aligned grid with leading `null`s for direct clients and graphite-web `RemoteReader` alike (contract `DROP-API-02`); the former `local=1`/`noCache=1`-only padding shim was removed after BRO-49.
 4. **Tag canonicalization on read** — raw stored names are canonicalized by
    this API. If two different raw tag orderings canonicalize to the same
    series and share a timestamp, `grid_from_points` averages the duplicate
@@ -376,8 +380,10 @@ and the
    metrics are exported.
 6. **Ingest-side retention** — effective 24-hour retention (`DROP-STO-02`)
    must be enforced by ingest; the stack Compose config sets
-   `RETENTION_SECONDS=86400` to match the reference `60s:24h` profile. Query
-   time only hides future samples and out-of-window points.
+   `RETENTION_SECONDS=86400` to match the reference `60s:24h` profile. The
+   render path mirrors Whisper's fetch bounds with `RETENTION_SECONDS`
+   (default `86400`): windows entirely older than that return `[]` and windows
+   crossing the boundary are clipped, while future samples stay hidden.
 7. **Image rendering / PNG** — only `json`, `msgpack`, and `csv` render
    formats are supported; graphical functions and PNG output are out of scope.
 8. **Compose e2e not run in the handoff environment** — Podman/Docker were

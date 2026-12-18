@@ -15,6 +15,7 @@ use tiny_http::{Header, Response, Server};
 use url::form_urlencoded;
 
 const BASE: i64 = 1_700_000_040;
+const NOW: i64 = BASE + 3600;
 
 #[derive(Clone)]
 struct StoredPoint {
@@ -48,6 +49,12 @@ fn fixture_points() -> Vec<StoredPoint> {
     add("gold.tagged.invalid;host=web1;broken", -120, 99.0);
     add("edge.inf", 0, 1.0);
     add("edge.inf", 60, f64::INFINITY);
+    add("adv.full", 60, 1.0);
+    add("adv.full", 120, 2.0);
+    add("adv.full", 180, 3.0);
+    add("adv.full", 240, 4.0);
+    add("adv.gap", 180, 5.0);
+    add("adv.gap", 240, 7.0);
     points
 }
 
@@ -150,6 +157,7 @@ fn build_state(clickhouse_url: &str) -> AppState {
         prometheus_addr: "127.0.0.1:0".into(),
         default_step_seconds: 60,
         max_range_seconds: 31 * 24 * 60 * 60,
+        retention_seconds: 86_400,
         profile: graphite_api::config::ApiProfile::GraphiteWeb,
     };
     let metrics = Arc::new(ApiMetrics::new());
@@ -162,9 +170,10 @@ fn mock_clickhouse_round_trip_and_parameter_safety() {
     let (url, log) = spawn_mock_clickhouse();
     let state = build_state(&url);
     let params = QueryParams::parse(&format!(
-        "target=sumSeries(golden.gauge.*)&from={}&until={}&format=json",
+        "target=sumSeries(golden.gauge.*)&from={}&until={}&format=json&now={}",
         BASE - 60,
-        BASE + 120
+        BASE + 120,
+        NOW
     ));
     let reply = dispatch("/render", &params, &state);
     assert_eq!(
@@ -246,9 +255,10 @@ fn find_index_tags_and_prometheus_surface() {
     let tagged = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=seriesByTag('name=gold.tagged.cpu','host=web2')&from={}&until={}",
+            "target=seriesByTag('name=gold.tagged.cpu','host=web2')&from={}&until={}&now={}",
             BASE - 180,
-            BASE - 60
+            BASE - 60,
+            NOW
         )),
         &state,
     );
@@ -269,9 +279,10 @@ fn find_index_tags_and_prometheus_surface() {
     let render = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=alias(golden.gauge.cpu,'cpu')&from={}&until={}&format=csv",
+            "target=alias(golden.gauge.cpu,'cpu')&from={}&until={}&format=csv&now={}",
             BASE - 60,
-            BASE + 120
+            BASE + 120,
+            NOW
         )),
         &state,
     );
@@ -340,9 +351,10 @@ fn find_index_tags_and_prometheus_surface() {
     let plain = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=golden.gauge.cpu&from={}&until={}",
+            "target=golden.gauge.cpu&from={}&until={}&now={}",
             BASE - 60,
-            BASE + 120
+            BASE + 120,
+            NOW
         )),
         &state,
     );
@@ -377,9 +389,10 @@ fn real_http_server_round_trip() {
     assert_eq!(health, "ok\n");
 
     let render = ureq::get(&format!(
-        "{api}/render?target=scale(golden.gauge.cpu,2)&from={}&until={}",
+        "{api}/render?target=scale(golden.gauge.cpu,2)&from={}&until={}&now={}",
         BASE - 60,
-        BASE + 120
+        BASE + 120,
+        NOW
     ))
     .call()
     .expect("render");
@@ -449,7 +462,7 @@ fn render_edges_match_oracle_window_rules_and_normalize_non_finite_values() {
     let empty = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=golden.gauge.cpu&from={BASE}&until={BASE}&format=json"
+            "target=golden.gauge.cpu&from={BASE}&until={BASE}&format=json&now={NOW}"
         )),
         &state,
     );
@@ -459,18 +472,20 @@ fn render_edges_match_oracle_window_rules_and_normalize_non_finite_values() {
     let forward = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=golden.gauge.cpu&from={}&until={}&format=json",
+            "target=golden.gauge.cpu&from={}&until={}&format=json&now={}",
             BASE - 60,
-            BASE + 120
+            BASE + 120,
+            NOW
         )),
         &state,
     );
     let reversed = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=golden.gauge.cpu&from={}&until={}&format=json",
+            "target=golden.gauge.cpu&from={}&until={}&format=json&now={}",
             BASE + 120,
-            BASE - 60
+            BASE - 60,
+            NOW
         )),
         &state,
     );
@@ -482,9 +497,10 @@ fn render_edges_match_oracle_window_rules_and_normalize_non_finite_values() {
     let infinite = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=edge.inf&from={}&until={}&format=json",
+            "target=edge.inf&from={}&until={}&format=json&now={}",
             BASE - 60,
-            BASE + 60
+            BASE + 60,
+            NOW
         )),
         &state,
     );
@@ -505,6 +521,178 @@ fn render_edges_match_oracle_window_rules_and_normalize_non_finite_values() {
     assert_eq!(values, vec![Some(1.0), None]);
 }
 
+type RenderedSeries = (String, Vec<(i64, Option<f64>)>);
+
+fn render_points(reply: &graphite_api::http::Reply) -> Vec<RenderedSeries> {
+    assert_eq!(
+        reply.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&reply.body).expect("json");
+    payload
+        .as_array()
+        .expect("series array")
+        .iter()
+        .map(|series| {
+            let points = series["datapoints"]
+                .as_array()
+                .expect("datapoints")
+                .iter()
+                .map(|point| (point[1].as_i64().expect("timestamp"), point[0].as_f64()))
+                .collect();
+            (
+                series["target"].as_str().expect("target").to_string(),
+                points,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn render_grid_alignment_matches_pinned_oracles() {
+    let (url, _log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+
+    // Leading nulls from the aligned grid start after `from`.
+    let gap = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=adv.gap&from={BASE}&until={}&format=json&now={NOW}",
+            BASE + 300
+        )),
+        &state,
+    );
+    let gap_points = render_points(&gap);
+    assert_eq!(gap_points.len(), 1);
+    assert_eq!(gap_points[0].0, "adv.gap");
+    assert_eq!(
+        gap_points[0].1,
+        vec![
+            (BASE + 60, None),
+            (BASE + 120, None),
+            (BASE + 180, Some(5.0)),
+            (BASE + 240, Some(7.0)),
+            (BASE + 300, None),
+        ]
+    );
+
+    for (target, expected) in [
+        (
+            "keepLastValue(adv.gap)",
+            vec![
+                (BASE + 60, None),
+                (BASE + 120, None),
+                (BASE + 180, Some(5.0)),
+                (BASE + 240, Some(7.0)),
+                (BASE + 300, Some(7.0)),
+            ],
+        ),
+        (
+            "transformNull(adv.gap,-1)",
+            vec![
+                (BASE + 60, Some(-1.0)),
+                (BASE + 120, Some(-1.0)),
+                (BASE + 180, Some(5.0)),
+                (BASE + 240, Some(7.0)),
+                (BASE + 300, Some(-1.0)),
+            ],
+        ),
+    ] {
+        let reply = dispatch(
+            "/render",
+            &QueryParams::parse(&format!(
+                "target={target}&from={BASE}&until={}&format=json&now={NOW}",
+                BASE + 300
+            )),
+            &state,
+        );
+        let points = render_points(&reply);
+        assert_eq!(points.len(), 1, "{target}");
+        assert_eq!(points[0].1, expected, "{target}");
+    }
+
+    // An existing series over an empty-data window returns the oracle's
+    // single null datapoint at the collapsed aligned slot.
+    let empty = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=adv.full&from={}&until={}&format=json&now={NOW}",
+            BASE + 250,
+            BASE + 290
+        )),
+        &state,
+    );
+    let empty_points = render_points(&empty);
+    assert_eq!(empty_points.len(), 1);
+    assert_eq!(empty_points[0].0, "adv.full");
+    assert_eq!(empty_points[0].1, vec![(BASE + 300, None)]);
+
+    // Summarize buckets span the aligned grid, including empty and trailing
+    // null buckets.
+    for (target, expected_name, expected) in [
+        (
+            "summarize(adv.full,\"2min\",\"sum\")",
+            "summarize(adv.full, \"2min\", \"sum\")",
+            vec![
+                (BASE, Some(1.0)),
+                (BASE + 120, Some(5.0)),
+                (BASE + 240, Some(4.0)),
+                (BASE + 360, None),
+            ],
+        ),
+        (
+            "summarize(adv.gap,\"2min\",\"sum\")",
+            "summarize(adv.gap, \"2min\", \"sum\")",
+            vec![
+                (BASE, None),
+                (BASE + 120, Some(5.0)),
+                (BASE + 240, Some(7.0)),
+                (BASE + 360, None),
+            ],
+        ),
+        (
+            "summarize(adv.full,\"1min\",\"sum\")",
+            "summarize(adv.full, \"1min\", \"sum\")",
+            vec![
+                (BASE + 60, Some(1.0)),
+                (BASE + 120, Some(2.0)),
+                (BASE + 180, Some(3.0)),
+                (BASE + 240, Some(4.0)),
+                (BASE + 300, None),
+                (BASE + 360, None),
+            ],
+        ),
+    ] {
+        let reply = dispatch(
+            "/render",
+            &QueryParams::parse(&format!(
+                "target={target}&from={BASE}&until={}&format=json&now={NOW}",
+                BASE + 300
+            )),
+            &state,
+        );
+        let points = render_points(&reply);
+        assert_eq!(points.len(), 1, "{target}");
+        assert_eq!(points[0].0, expected_name);
+        assert_eq!(points[0].1, expected, "{target}");
+    }
+
+    // A window entirely beyond the retention guard returns no series.
+    let old = dispatch(
+        "/render",
+        &QueryParams::parse(&format!(
+            "target=adv.full&from={}&until={}&format=json&now={NOW}",
+            BASE - 108_000,
+            BASE - 86_400
+        )),
+        &state,
+    );
+    let old_points = render_points(&old);
+    assert!(old_points.is_empty());
+}
+
 #[test]
 fn render_scale_and_offset_names_use_graphite_g_formatting() {
     let (url, _log) = spawn_mock_clickhouse();
@@ -522,9 +710,10 @@ fn render_scale_and_offset_names_use_graphite_g_formatting() {
         let reply = dispatch(
             "/render",
             &QueryParams::parse(&format!(
-                "target={target}&from={}&until={}&format=json",
+                "target={target}&from={}&until={}&format=json&now={}",
                 BASE - 60,
-                BASE + 120
+                BASE + 120,
+                NOW
             )),
             &state,
         );
@@ -537,9 +726,10 @@ fn render_scale_and_offset_names_use_graphite_g_formatting() {
     let tagged = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=scale(golden.gauge.cpu,1000000)&from={}&until={}&format=json",
+            "target=scale(golden.gauge.cpu,1000000)&from={}&until={}&format=json&now={}",
             BASE - 60,
-            BASE + 120
+            BASE + 120,
+            NOW
         )),
         &state,
     );
@@ -551,9 +741,10 @@ fn render_scale_and_offset_names_use_graphite_g_formatting() {
     let upper = dispatch(
         "/render",
         &QueryParams::parse(&format!(
-            "target=SCALE(golden.gauge.cpu,2)&from={}&until={}&format=json",
+            "target=SCALE(golden.gauge.cpu,2)&from={}&until={}&format=json&now={}",
             BASE - 60,
-            BASE + 120
+            BASE + 120,
+            NOW
         )),
         &state,
     );

@@ -197,6 +197,16 @@ theorem transform_null_contract_example :
     mapVals (transformNullAt (-1)) [some 10, none, some 20, none, some 30] =
       [some 10, some (-1), some 20, some (-1), some 30] := by native_decide
 
+/-- Leading grid nulls are replaced by `transformNull` rather than omitted
+(`DROP-FN-03` consequence of the aligned grid). -/
+theorem transform_null_leading_none (n : Nat) (default : Rat) :
+    mapVals (transformNullAt default) (repeatNone n) =
+      List.replicate n (some default) := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+      simp [repeatNone, mapVals, transformNullAt, ih, List.replicate_succ]
+
 /-! ## Counter derivatives (`DROP-VAL-01`, `DROP-FN-04`) -/
 
 def derivativeStep (prev cur : Val) : Val :=
@@ -316,18 +326,30 @@ def bucketSum (interval : Nat) (points : List (Nat × Rat)) (k : Nat) : Rat :=
   ((points.filter (fun p => p.1 / interval = k)).map (fun p => p.2)).sum
 
 def summarizeSpec (interval : Nat) (count : Nat) (points : List (Nat × Rat)) :
-    List (Nat × Rat) :=
-  (List.range count).filterMap (fun k =>
+    List (Nat × Option Rat) :=
+  (List.range count).map (fun k =>
     let values := (points.filter (fun p => p.1 / interval = k)).map (fun p => p.2)
-    if values.isEmpty then none else some (k * interval, values.sum))
+    (k * interval, if values.isEmpty then none else some values.sum))
 
-/-- Contract summarize example: epoch-aligned two-minute buckets emit only
-non-empty buckets at their bucket start (shifted to a 120-second-aligned
-base). -/
+/-- Contract summarize example: epoch-aligned two-minute buckets span the
+aligned grid (shifted to a 120-second-aligned base); the starter fixture's
+three buckets are all non-empty. -/
 theorem summarize_contract_example :
     summarizeSpec 120 3
         [(0, 100), (60, 110), (120, 105), (180, 120), (240, 130)] =
-      [(0, 210), (120, 225), (240, 130)] := by native_decide
+      [(0, some 210), (120, some 225), (240, some 130)] := by native_decide
+
+/-- A trailing grid bucket with no stored samples is still emitted as `null`. -/
+theorem summarize_trailing_null_bucket :
+    summarizeSpec 120 4
+        [(0, 100), (60, 110), (120, 105), (180, 120), (240, 130)] =
+      [(0, some 210), (120, some 225), (240, some 130), (360, none)] := by
+  native_decide
+
+/-- Empty interior buckets are emitted as `null` between populated buckets. -/
+theorem summarize_empty_bucket :
+    summarizeSpec 120 3 [(0, 100), (240, 130)] =
+      [(0, some 100), (120, none), (240, some 130)] := by native_decide
 
 def summarizeName (name interval func : String) : String :=
   "summarize(" ++ name ++ ", \"" ++ interval ++ "\", \"" ++ func ++ "\")"

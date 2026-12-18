@@ -3,7 +3,10 @@
 
 Models the Graphite-web `(from, until]` query grid implemented in
 `crates/api/src/series.rs` (`align_window`, `grid_from_points`) and the JSON
-`datapoints` ordering in `crates/api/src/http.rs`.
+`datapoints` ordering in `crates/api/src/http.rs`. The aligned grid always
+starts at the first step-aligned slot strictly after `from`; leading and
+missing steps are emitted as `none` (`null`), and an existing series over an
+empty-data window renders the full aligned grid rather than an empty list.
 
 Timestamps in these theorems are `Nat` values on an already step-aligned grid;
 the delta between the query bound and the first emitted timestamp is the
@@ -35,9 +38,10 @@ theorem point_after_until_excluded (lo upper ts : Int) (h : ts > upper) :
   intro w
   exact Int.not_le.mpr h w.2
 
-/-- Timestamps emitted by a rendered series. `first` is the bucket of the
-first stored sample strictly after the lower bound; `m` is the number of steps
-from `first` through the upper bound. Leading steps before `first` are omitted. -/
+/-- Timestamps emitted by a rendered series. `first` is the first step-aligned
+slot strictly after `from` (not the first stored sample); `m` is the number of
+steps from `first` through the upper bound. Leading steps are emitted as
+`none` (`null`). -/
 def gridTimestamps (first step : Nat) : Nat → List Nat
   | 0 => [first]
   | m + 1 => first :: gridTimestamps (first + step) step m
@@ -48,7 +52,8 @@ theorem grid_length (first step m : Nat) :
   | zero => rfl
   | succ m ih => simp [gridTimestamps, ih]
 
-/-- The grid begins at the first in-window sample; leading steps are omitted. -/
+/-- The grid begins at the first aligned slot after `from`; leading steps are
+retained as nulls rather than omitted. -/
 theorem grid_head (first step m : Nat) :
     (gridTimestamps first step m).head? = some first := by
   cases m <;> rfl
@@ -72,6 +77,12 @@ theorem grid_get (first step m k : Nat) (hk : k < m + 1) :
       | succ k =>
           have hk' : k < m + 1 := Nat.lt_of_succ_lt_succ hk
           simp [gridTimestamps, ih (first + step) k hk', add_step_eq]
+
+/-- The aligned grid is never empty for a valid window, even when no samples
+are stored (empty-data window). -/
+theorem grid_nonempty (first step m : Nat) :
+    (gridTimestamps first step m).isEmpty = false := by
+  cases m <;> simp [gridTimestamps]
 
 /-- The grid continues through `first + m * step` (`DROP-API-02`). -/
 theorem grid_last_mem (first step m : Nat) :
@@ -145,5 +156,17 @@ theorem renderValuesOf_get (lookup : Nat → Option Rat) (first step m k : Nat)
   unfold renderValuesOf
   rw [List.getElem?_map, grid_get first step m k hk]
   rfl
+
+/-- Grid emitted for an existing series over a window with no stored samples:
+the same aligned timestamps, each paired with `none` (`null`). -/
+def emptyDataGrid (first step m : Nat) : List (Nat × Option Rat) :=
+  (gridTimestamps first step m).map (fun ts => (ts, none))
+
+theorem empty_data_window_renders_aligned_nulls (first step m : Nat) :
+    (emptyDataGrid first step m).length = m + 1 ∧
+      (emptyDataGrid first step m).map Prod.fst = gridTimestamps first step m := by
+  constructor
+  · simp [emptyDataGrid, grid_length]
+  · simp [emptyDataGrid, List.map_map, Function.comp_def]
 
 end GraphiteApiProofs
