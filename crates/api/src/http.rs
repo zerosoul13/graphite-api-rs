@@ -482,11 +482,14 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
         },
         None => None,
     };
+    // `maxDataPoints` is a render-stage consolidation (graphite-web
+    // renderViewJson), not a query-grid step. Evaluate targets on the normal
+    // grid and consolidate the JSON output afterwards.
     let window = match align_window(
         from,
         until,
         state.config.default_step_seconds,
-        max_data_points,
+        None,
         state.config.max_range_seconds,
     ) {
         Ok(window) => window,
@@ -550,18 +553,25 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
         }
         "csv" => Reply::text(200, "text/csv; charset=utf-8", render_csv(&all_series)),
         _ => {
+            let consolidated = max_data_points
+                .filter(|value| *value > 0)
+                .map(|max| crate::consolidate::json_datapoints(&all_series, max));
             let payload: Vec<JsonSeries> = all_series
                 .iter()
-                .map(|series| JsonSeries {
+                .enumerate()
+                .map(|(index, series)| JsonSeries {
                     target: series.name.clone(),
-                    datapoints: series
-                        .values
-                        .iter()
-                        .enumerate()
-                        .map(|(index, value)| {
-                            (*value, series.start + index as i64 * series.step as i64)
-                        })
-                        .collect(),
+                    datapoints: match &consolidated {
+                        Some(datapoints) => datapoints[index].clone(),
+                        None => series
+                            .values
+                            .iter()
+                            .enumerate()
+                            .map(|(index, value)| {
+                                (*value, series.start + index as i64 * series.step as i64)
+                            })
+                            .collect(),
+                    },
                     tags: series.tags.clone(),
                 })
                 .collect();

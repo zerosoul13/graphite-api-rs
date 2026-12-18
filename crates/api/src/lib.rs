@@ -12,6 +12,7 @@
 //! and bounded by `MAX_RANGE_SECONDS` plus a 100,000 data-point cap.
 
 pub mod config;
+pub mod consolidate;
 pub mod functions;
 pub mod http;
 pub mod metrics;

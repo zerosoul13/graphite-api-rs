@@ -218,6 +218,38 @@ fn mock_clickhouse_round_trip_and_parameter_safety() {
     assert!(query_url.contains("param_m1=golden.gauge.memory"));
 }
 
+
+#[test]
+fn render_max_data_points_consolidates_after_functions() {
+    let (url, _log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+    let query = format!(
+        "target=consolidateBy(golden.gauge.cpu,\"sum\")&from={}&until={}&maxDataPoints=2&format=json",
+        BASE - 60,
+        BASE + 120
+    );
+    let reply = dispatch("/render", &QueryParams::parse(&query), &state);
+    assert_eq!(
+        reply.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&reply.body).expect("json");
+    let series = payload.as_array().expect("series array");
+    assert_eq!(series.len(), 1);
+    assert_eq!(
+        series[0]["target"],
+        "consolidateBy(golden.gauge.cpu,\"sum\")"
+    );
+    let datapoints = series[0]["datapoints"].as_array().expect("datapoints");
+    // graphite-web 1.1.10: valuesPerPoint=ceil(3/2)=2, nudge=120s drops the
+    // first value, leaving [24, 28] consolidated with sum to one bucket.
+    assert_eq!(datapoints.len(), 1);
+    assert_eq!(datapoints[0][0].as_f64(), Some(52.0));
+    assert_eq!(datapoints[0][1].as_i64(), Some(BASE + 120));
+}
+
 #[test]
 fn find_index_tags_and_prometheus_surface() {
     let (url, _log) = spawn_mock_clickhouse();

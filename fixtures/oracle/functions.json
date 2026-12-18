@@ -1,0 +1,3194 @@
+{
+  "version": 1,
+  "oracle": {
+    "name": "graphite-web",
+    "version": "1.1.10",
+    "commit": "6d5d845303eba9d1a2feeec58176420543374991",
+    "source": "webapp/graphite/render/functions.py + render/datalib.py + views.py (renderViewJson)",
+    "pinned_graphite_api": "1.1.3 (0886b7a)"
+  },
+  "base": 1700000040,
+  "step": 60,
+  "data_start": 1699999920,
+  "window": {
+    "from": 1699999980,
+    "until": 1700000340,
+    "step": 60
+  },
+  "metrics": [
+    {
+      "name": "metric.a",
+      "values": [
+        10,
+        20,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "metric.b",
+      "values": [
+        5,
+        7,
+        10,
+        null,
+        30,
+        40,
+        null,
+        60
+      ]
+    },
+    {
+      "name": "metric.c",
+      "values": [
+        3,
+        1,
+        -2,
+        0,
+        2,
+        4,
+        null,
+        -6
+      ]
+    },
+    {
+      "name": "metric.d",
+      "values": [
+        0.111,
+        0.222,
+        1.2345,
+        2.3456,
+        3.4567,
+        4.5678,
+        5.6789,
+        6.789
+      ]
+    },
+    {
+      "name": "host1.cpu.user",
+      "values": [
+        4,
+        6,
+        10,
+        12,
+        14,
+        16,
+        18,
+        20
+      ]
+    },
+    {
+      "name": "host2.cpu.user",
+      "values": [
+        1,
+        2,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12
+      ]
+    },
+    {
+      "name": "host3.cpu.user",
+      "values": [
+        20,
+        20,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30
+      ]
+    },
+    {
+      "name": "server1.cpu",
+      "values": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "server2.cpu",
+      "values": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "server10.cpu",
+      "values": [
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10
+      ]
+    },
+    {
+      "name": "servers.web1.cpu.user",
+      "values": [
+        1,
+        2,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "name": "servers.web1.cpu.system",
+      "values": [
+        2,
+        3,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "name": "servers.web2.cpu.user",
+      "values": [
+        10,
+        20,
+        10,
+        20,
+        30,
+        40,
+        50,
+        60
+      ]
+    },
+    {
+      "name": "servers.web2.cpu.system",
+      "values": [
+        20,
+        30,
+        20,
+        30,
+        40,
+        50,
+        60,
+        70
+      ]
+    },
+    {
+      "name": "cluster.a.cpu.user",
+      "values": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "cluster.a.cpu.system",
+      "values": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+      ]
+    },
+    {
+      "name": "cluster.b.cpu.user",
+      "values": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "name": "cluster.b.cpu.system",
+      "values": [
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4,
+        4
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "aliasSub-regex",
+      "target": "aliasSub(metric.a,\"\\\\.a$\",\".renamed\")",
+      "expected": [
+        {
+          "name": "metric.renamed",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aliasSub-backref",
+      "target": "aliasSub(host1.cpu.user,\"host(\\\\d+)\",\"server\\\\1\")",
+      "expected": [
+        {
+          "name": "server1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aliasByMetric",
+      "target": "aliasByMetric(host1.cpu.user)",
+      "expected": [
+        {
+          "name": "user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "substr-range",
+      "target": "substr(host1.cpu.user,1,3)",
+      "expected": [
+        {
+          "name": "cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "substr-negative",
+      "target": "substr(host1.cpu.user,-2)",
+      "expected": [
+        {
+          "name": "cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "alias-substr-nested",
+      "target": "aliasSub(sumSeries(metric.a,metric.b),\"^sumSeries\",\"agg\")",
+      "expected": [
+        {
+          "name": "agg(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            11.0,
+            2.0,
+            33.0,
+            44.0,
+            5.0,
+            66.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sum-aliasByMetric-path-expr",
+      "target": "sumSeries(aliasByMetric(host1.cpu.user),metric.a)",
+      "expected": [
+        {
+          "name": "sumSeries(host1.cpu.user,metric.a)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            11.0,
+            14.0,
+            17.0,
+            20.0,
+            23.0,
+            26.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "scaleToSeconds-120",
+      "target": "scaleToSeconds(metric.a,120)",
+      "expected": [
+        {
+          "name": "scaleToSeconds(metric.a,120)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "scaleToSeconds-30",
+      "target": "scaleToSeconds(metric.a,30)",
+      "expected": [
+        {
+          "name": "scaleToSeconds(metric.a,30)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.5,
+            1.0,
+            1.5,
+            2.0,
+            2.5,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "perSecond-a",
+      "target": "perSecond(metric.a)",
+      "expected": [
+        {
+          "name": "perSecond(metric.a)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            null,
+            0.016667,
+            0.016667,
+            0.016667,
+            0.016667,
+            0.016667
+          ]
+        }
+      ]
+    },
+    {
+      "name": "perSecond-c-gaps",
+      "target": "perSecond(metric.c)",
+      "expected": [
+        {
+          "name": "perSecond(metric.c)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            null,
+            0.033333,
+            0.033333,
+            0.033333,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "offsetToZero",
+      "target": "offsetToZero(metric.c)",
+      "expected": [
+        {
+          "name": "offsetToZero(metric.c)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            null,
+            0.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pow",
+      "target": "pow(metric.a,2)",
+      "expected": [
+        {
+          "name": "pow(metric.a,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            4.0,
+            9.0,
+            16.0,
+            25.0,
+            36.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "squareRoot",
+      "target": "squareRoot(metric.a)",
+      "expected": [
+        {
+          "name": "squareRoot(metric.a)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.4142135623730951,
+            1.7320508075688772,
+            2.0,
+            2.23606797749979,
+            2.449489742783178
+          ]
+        }
+      ]
+    },
+    {
+      "name": "invert",
+      "target": "invert(metric.a)",
+      "expected": [
+        {
+          "name": "invert(metric.a)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            0.5,
+            0.3333333333333333,
+            0.25,
+            0.2,
+            0.16666666666666666
+          ]
+        }
+      ]
+    },
+    {
+      "name": "absolute",
+      "target": "absolute(metric.c)",
+      "expected": [
+        {
+          "name": "absolute(metric.c)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            0.0,
+            2.0,
+            4.0,
+            null,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "log-base2",
+      "target": "log(metric.a,2)",
+      "expected": [
+        {
+          "name": "log(metric.a, 2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.0,
+            1.0,
+            1.5849625007211563,
+            2.0,
+            2.321928094887362,
+            2.584962500721156
+          ]
+        }
+      ]
+    },
+    {
+      "name": "log-default",
+      "target": "log(metric.a)",
+      "expected": [
+        {
+          "name": "log(metric.a, 10)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.0,
+            0.30102999566398114,
+            0.47712125471966244,
+            0.6020599913279623,
+            0.6989700043360187,
+            0.7781512503836435
+          ]
+        }
+      ]
+    },
+    {
+      "name": "logarithm-alias",
+      "target": "logarithm(metric.a,2)",
+      "expected": [
+        {
+          "name": "log(metric.a, 2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.0,
+            1.0,
+            1.5849625007211563,
+            2.0,
+            2.321928094887362,
+            2.584962500721156
+          ]
+        }
+      ]
+    },
+    {
+      "name": "round-default",
+      "target": "round(metric.d)",
+      "expected": [
+        {
+          "name": "round(metric.d)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            5.0,
+            6.0,
+            7.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "round-precision",
+      "target": "round(metric.d,2)",
+      "expected": [
+        {
+          "name": "round(metric.d,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.23,
+            2.35,
+            3.46,
+            4.57,
+            5.68,
+            6.79
+          ]
+        }
+      ]
+    },
+    {
+      "name": "integral",
+      "target": "integral(metric.b)",
+      "expected": [
+        {
+          "name": "integral(metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            40.0,
+            80.0,
+            null,
+            140.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "delay-positive",
+      "target": "delay(metric.a,2)",
+      "expected": [
+        {
+          "name": "delay(metric.a,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            null,
+            null,
+            1.0,
+            2.0,
+            3.0,
+            4.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "delay-negative",
+      "target": "delay(metric.a,-1)",
+      "expected": [
+        {
+          "name": "delay(metric.a,-1)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "interpolate",
+      "target": "interpolate(metric.b)",
+      "expected": [
+        {
+          "name": "interpolate(metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            20.0,
+            30.0,
+            40.0,
+            50.0,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "interpolate-limit",
+      "target": "interpolate(metric.b,0)",
+      "expected": [
+        {
+          "name": "interpolate(metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            30.0,
+            40.0,
+            null,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "changed",
+      "target": "changed(metric.b)",
+      "expected": [
+        {
+          "name": "changed(metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "isNonNull",
+      "target": "isNonNull(metric.b)",
+      "expected": [
+        {
+          "name": "isNonNull(metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            0.0,
+            1.0,
+            1.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transformNull-ref-present",
+      "target": "transformNull(metric.b,-1,metric.a)",
+      "expected": [
+        {
+          "name": "transformNull(metric.b,-1,referenceSeries)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            -1.0,
+            30.0,
+            40.0,
+            -1.0,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transformNull-ref-gap",
+      "target": "transformNull(metric.b,-1,metric.b)",
+      "expected": [
+        {
+          "name": "transformNull(metric.b,-1,referenceSeries)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            30.0,
+            40.0,
+            null,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "consolidateBy",
+      "target": "consolidateBy(metric.a,\"sum\")",
+      "expected": [
+        {
+          "name": "consolidateBy(metric.a,\"sum\")",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cumulative",
+      "target": "cumulative(metric.a)",
+      "expected": [
+        {
+          "name": "consolidateBy(metric.a,\"sum\")",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingSum-2",
+      "target": "movingSum(metric.a,2)",
+      "expected": [
+        {
+          "name": "movingSum(metric.a,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            21.0,
+            3.0,
+            5.0,
+            7.0,
+            9.0,
+            11.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMin-2",
+      "target": "movingMin(metric.a,2)",
+      "expected": [
+        {
+          "name": "movingMin(metric.a,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMax-2",
+      "target": "movingMax(metric.a,2)",
+      "expected": [
+        {
+          "name": "movingMax(metric.a,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            20.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMedian-2",
+      "target": "movingMedian(metric.a,2)",
+      "expected": [
+        {
+          "name": "movingMedian(metric.a,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.5,
+            1.5,
+            2.5,
+            3.5,
+            4.5,
+            5.5
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMedian-3-gaps",
+      "target": "movingMedian(metric.b,3)",
+      "expected": [
+        {
+          "name": "movingMedian(metric.b,3)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            7.0,
+            8.5,
+            20.0,
+            35.0,
+            35.0,
+            50.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingSum-3",
+      "target": "movingSum(metric.a,3)",
+      "expected": [
+        {
+          "name": "movingSum(metric.a,3)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            31.0,
+            23.0,
+            6.0,
+            9.0,
+            12.0,
+            15.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMin-3",
+      "target": "movingMin(metric.a,3)",
+      "expected": [
+        {
+          "name": "movingMin(metric.a,3)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            2.0,
+            3.0,
+            4.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMax-3",
+      "target": "movingMax(metric.a,3)",
+      "expected": [
+        {
+          "name": "movingMax(metric.a,3)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            20.0,
+            20.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingSum-2-gaps",
+      "target": "movingSum(metric.b,2)",
+      "expected": [
+        {
+          "name": "movingSum(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            17.0,
+            10.0,
+            30.0,
+            70.0,
+            40.0,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMin-2-gaps",
+      "target": "movingMin(metric.b,2)",
+      "expected": [
+        {
+          "name": "movingMin(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            7.0,
+            10.0,
+            30.0,
+            30.0,
+            40.0,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMax-2-gaps",
+      "target": "movingMax(metric.b,2)",
+      "expected": [
+        {
+          "name": "movingMax(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            10.0,
+            30.0,
+            40.0,
+            40.0,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingSum-120s",
+      "target": "movingSum(metric.a,\"2min\")",
+      "expected": [
+        {
+          "name": "movingSum(metric.a,\"2min\")",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            21.0,
+            3.0,
+            5.0,
+            7.0,
+            9.0,
+            11.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingSum-2-xff1",
+      "target": "movingSum(metric.b,2,1)",
+      "expected": [
+        {
+          "name": "movingSum(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            17.0,
+            null,
+            null,
+            70.0,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMin-2-xff1",
+      "target": "movingMin(metric.b,2,1)",
+      "expected": [
+        {
+          "name": "movingMin(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            7.0,
+            null,
+            null,
+            30.0,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMax-2-xff1",
+      "target": "movingMax(metric.b,2,1)",
+      "expected": [
+        {
+          "name": "movingMax(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            null,
+            40.0,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "movingMedian-2-xff1",
+      "target": "movingMedian(metric.b,2,1)",
+      "expected": [
+        {
+          "name": "movingMedian(metric.b,2)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            8.5,
+            null,
+            null,
+            35.0,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multiplySeries",
+      "target": "multiplySeries(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "multiplySeries(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            90.0,
+            160.0,
+            null,
+            360.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multiplySeries-single",
+      "target": "multiplySeries(metric.a)",
+      "expected": [
+        {
+          "name": "metric.a",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "stddevSeries",
+      "target": "stddevSeries(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "stddevSeries(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.5,
+            0.0,
+            13.5,
+            18.0,
+            0.0,
+            27.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rangeOfSeries",
+      "target": "rangeOfSeries(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "rangeOfSeries(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            9.0,
+            0.0,
+            27.0,
+            36.0,
+            0.0,
+            54.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "countSeries-wildcard",
+      "target": "countSeries(host*.cpu.user)",
+      "expected": [
+        {
+          "name": "countSeries(host*.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "percentileOfSeries-50",
+      "target": "percentileOfSeries(host*.cpu.user,50)",
+      "expected": [
+        {
+          "name": "percentileOfSeries(host*.cpu.user,50)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "percentileOfSeries-interp",
+      "target": "percentileOfSeries(host*.cpu.user,50,true)",
+      "expected": [
+        {
+          "name": "percentileOfSeries(host*.cpu.user,50)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "powSeries",
+      "target": "powSeries(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "powSeries(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            null,
+            205891132094649.0,
+            1.2089258196146292e+24,
+            null,
+            4.887367798068926e+46
+          ]
+        }
+      ]
+    },
+    {
+      "name": "asPercent-series-total",
+      "target": "asPercent(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "asPercent(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            10.0,
+            10.0,
+            null,
+            10.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "asPercent-sum-total",
+      "target": "asPercent(host*.cpu.user)",
+      "expected": [
+        {
+          "name": "asPercent(host1.cpu.user,sumSeries(host*.cpu.user))",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            23.809523809523807,
+            26.08695652173913,
+            28.000000000000004,
+            29.629629629629626,
+            31.03448275862069,
+            32.25806451612903
+          ]
+        },
+        {
+          "name": "asPercent(host2.cpu.user,sumSeries(host*.cpu.user))",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.761904761904762,
+            8.695652173913043,
+            12.0,
+            14.814814814814813,
+            17.24137931034483,
+            19.35483870967742
+          ]
+        },
+        {
+          "name": "asPercent(host3.cpu.user,sumSeries(host*.cpu.user))",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            71.42857142857143,
+            65.21739130434783,
+            60.0,
+            55.55555555555556,
+            51.724137931034484,
+            48.38709677419355
+          ]
+        }
+      ]
+    },
+    {
+      "name": "asPercent-scalar-total",
+      "target": "asPercent(metric.a,1500)",
+      "expected": [
+        {
+          "name": "asPercent(metric.a,1500)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.06666666666666667,
+            0.13333333333333333,
+            0.2,
+            0.26666666666666666,
+            0.33333333333333337,
+            0.4
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pct-alias",
+      "target": "pct(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "asPercent(metric.a,metric.b)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            10.0,
+            10.0,
+            null,
+            10.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "asPercent-matched-totals",
+      "target": "asPercent(host{1,2}.cpu.user,host{2,3}.cpu.user)",
+      "expected": [
+        {
+          "name": "asPercent(host1.cpu.user,host2.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            500.0,
+            300.0,
+            233.33333333333334,
+            200.0,
+            180.0,
+            166.66666666666669
+          ]
+        },
+        {
+          "name": "asPercent(host2.cpu.user,host3.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            6.666666666666667,
+            13.333333333333334,
+            20.0,
+            26.666666666666668,
+            33.33333333333333,
+            40.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "divideSeriesLists",
+      "target": "divideSeriesLists(host{1,2}.cpu.user,host{2,3}.cpu.user)",
+      "expected": [
+        {
+          "name": "divideSeries(host1.cpu.user,host2.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            5.0,
+            3.0,
+            2.3333333333333335,
+            2.0,
+            1.8,
+            1.6666666666666667
+          ]
+        },
+        {
+          "name": "divideSeries(host2.cpu.user,host3.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            0.06666666666666667,
+            0.13333333333333333,
+            0.2,
+            0.26666666666666666,
+            0.3333333333333333,
+            0.4
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aggregate-sum",
+      "target": "aggregate(host*.cpu.user,\"sum\")",
+      "expected": [
+        {
+          "name": "sumSeries(host*.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            42.0,
+            46.0,
+            50.0,
+            54.0,
+            58.0,
+            62.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aggregate-avg",
+      "target": "aggregate(host*.cpu.user,\"avg\")",
+      "expected": [
+        {
+          "name": "avgSeries(host*.cpu.user)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            14.0,
+            15.333333333333334,
+            16.666666666666668,
+            18.0,
+            19.333333333333332,
+            20.666666666666668
+          ]
+        }
+      ]
+    },
+    {
+      "name": "aggregateWithWildcards",
+      "target": "aggregateWithWildcards(cluster.*.cpu.*,\"sum\",2)",
+      "expected": [
+        {
+          "name": "cluster.a.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "name": "cluster.a.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "cluster.b.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0
+          ]
+        },
+        {
+          "name": "cluster.b.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sumSeriesWithWildcards",
+      "target": "sumSeriesWithWildcards(cluster.*.cpu.*,2)",
+      "expected": [
+        {
+          "name": "cluster.a.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "name": "cluster.a.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "cluster.b.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0
+          ]
+        },
+        {
+          "name": "cluster.b.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "averageSeriesWithWildcards",
+      "target": "averageSeriesWithWildcards(cluster.*.cpu.*,2)",
+      "expected": [
+        {
+          "name": "cluster.a.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "name": "cluster.a.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "cluster.b.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0
+          ]
+        },
+        {
+          "name": "cluster.b.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "multiplySeriesWithWildcards",
+      "target": "multiplySeriesWithWildcards(cluster.*.cpu.*,2)",
+      "expected": [
+        {
+          "name": "cluster.a.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "name": "cluster.a.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "cluster.b.system",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0
+          ]
+        },
+        {
+          "name": "cluster.b.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0,
+            3.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "maximumAbove",
+      "target": "maximumAbove(host*.cpu.user,25)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "minimumAbove",
+      "target": "minimumAbove(host*.cpu.user,15)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "maximumBelow",
+      "target": "maximumBelow(host*.cpu.user,15)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "minimumBelow",
+      "target": "minimumBelow(host*.cpu.user,5)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "currentAbove",
+      "target": "currentAbove(host*.cpu.user,15)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "currentBelow",
+      "target": "currentBelow(host*.cpu.user,15)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "averageAbove",
+      "target": "averageAbove(host*.cpu.user,10)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "averageBelow",
+      "target": "averageBelow(host*.cpu.user,10)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "filterSeries",
+      "target": "filterSeries(host*.cpu.user,\"max\",\">=\",20)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "highestCurrent",
+      "target": "highestCurrent(host*.cpu.user,2)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "highestMax",
+      "target": "highestMax(host*.cpu.user,2)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "highestAverage",
+      "target": "highestAverage(host*.cpu.user,1)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lowestCurrent",
+      "target": "lowestCurrent(host*.cpu.user,2)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lowestAverage",
+      "target": "lowestAverage(host*.cpu.user,1)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "highest",
+      "target": "highest(host*.cpu.user,2,\"max\")",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "lowest",
+      "target": "lowest(host*.cpu.user,2,\"sum\")",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sortByName",
+      "target": "sortByName(host*.cpu.user)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        },
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sortByName-natural",
+      "target": "sortByName(server*.cpu,true)",
+      "expected": [
+        {
+          "name": "server1.cpu",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "server2.cpu",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0,
+            2.0
+          ]
+        },
+        {
+          "name": "server10.cpu",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            10.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sortByTotal",
+      "target": "sortByTotal(host*.cpu.user)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sortByMaxima",
+      "target": "sortByMaxima(host*.cpu.user)",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sortByMinima",
+      "target": "sortByMinima(host*.cpu.user)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sortBy",
+      "target": "sortBy(host*.cpu.user,\"sum\",false)",
+      "expected": [
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        },
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mostDeviant",
+      "target": "mostDeviant(host*.cpu.user,2)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "exclude",
+      "target": "exclude(host*.cpu.user,\"host[12]\")",
+      "expected": [
+        {
+          "name": "host3.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0,
+            30.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "grep",
+      "target": "grep(host*.cpu.user,\"host[12]\")",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "limit",
+      "target": "limit(host*.cpu.user,2)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "removeEmptySeries",
+      "target": "removeEmptySeries(metric.b)",
+      "expected": [
+        {
+          "name": "metric.b",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            30.0,
+            40.0,
+            null,
+            60.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "removeEmptySeries-xff1",
+      "target": "removeEmptySeries(metric.b,1)",
+      "expected": []
+    },
+    {
+      "name": "fallbackSeries-missing",
+      "target": "fallbackSeries(missing.metric,metric.a)",
+      "expected": [
+        {
+          "name": "metric.a",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fallbackSeries-present",
+      "target": "fallbackSeries(metric.a,metric.b)",
+      "expected": [
+        {
+          "name": "metric.a",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nPercentile",
+      "target": "nPercentile(metric.a,50)",
+      "expected": [
+        {
+          "name": "nPercentile(metric.a, 50)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0,
+            4.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "removeAboveValue",
+      "target": "removeAboveValue(metric.b,35)",
+      "expected": [
+        {
+          "name": "removeAboveValue(metric.b, 35)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            null,
+            30.0,
+            null,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "removeBelowValue",
+      "target": "removeBelowValue(metric.a,4)",
+      "expected": [
+        {
+          "name": "removeBelowValue(metric.a, 4)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            null,
+            null,
+            null,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "removeAbovePercentile",
+      "target": "removeAbovePercentile(metric.a,50)",
+      "expected": [
+        {
+          "name": "removeAbovePercentile(metric.a, 50)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            1.0,
+            2.0,
+            3.0,
+            4.0,
+            null,
+            null
+          ]
+        }
+      ]
+    },
+    {
+      "name": "removeBelowPercentile",
+      "target": "removeBelowPercentile(metric.a,50)",
+      "expected": [
+        {
+          "name": "removeBelowPercentile(metric.a, 50)",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            null,
+            null,
+            null,
+            4.0,
+            5.0,
+            6.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "group",
+      "target": "group(host1.cpu.user,host2.cpu.user)",
+      "expected": [
+        {
+          "name": "host1.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            10.0,
+            12.0,
+            14.0,
+            16.0,
+            18.0,
+            20.0
+          ]
+        },
+        {
+          "name": "host2.cpu.user",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            2.0,
+            4.0,
+            6.0,
+            8.0,
+            10.0,
+            12.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "groupByNode-sum",
+      "target": "groupByNode(servers.*.*.*,1,\"sum\")",
+      "expected": [
+        {
+          "name": "web1",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            5.0,
+            7.0,
+            9.0,
+            11.0,
+            13.0
+          ]
+        },
+        {
+          "name": "web2",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            50.0,
+            70.0,
+            90.0,
+            110.0,
+            130.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "groupByNodes-sum",
+      "target": "groupByNodes(servers.*.*.*,\"sum\",1,2)",
+      "expected": [
+        {
+          "name": "web1.cpu",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            3.0,
+            5.0,
+            7.0,
+            9.0,
+            11.0,
+            13.0
+          ]
+        },
+        {
+          "name": "web2.cpu",
+          "start": 1700000040,
+          "step": 60,
+          "values": [
+            30.0,
+            50.0,
+            70.0,
+            90.0,
+            110.0,
+            130.0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-average",
+      "targets": [
+        "metric.a"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "metric.a",
+          "datapoints": [
+            [
+              2.5,
+              1700000160
+            ],
+            [
+              4.5,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-one",
+      "targets": [
+        "metric.a"
+      ],
+      "maxDataPoints": 1,
+      "expected_datapoints": [
+        {
+          "name": "metric.a",
+          "datapoints": [
+            [
+              3.5,
+              1700000040
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-two",
+      "targets": [
+        "metric.a"
+      ],
+      "maxDataPoints": 2,
+      "expected_datapoints": [
+        {
+          "name": "metric.a",
+          "datapoints": [
+            [
+              2.0,
+              1700000100
+            ],
+            [
+              5.0,
+              1700000280
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-consolidate-sum",
+      "targets": [
+        "consolidateBy(metric.a,\"sum\")"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.a,\"sum\")",
+          "datapoints": [
+            [
+              5.0,
+              1700000160
+            ],
+            [
+              9.0,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-consolidate-max",
+      "targets": [
+        "consolidateBy(metric.a,\"max\")"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.a,\"max\")",
+          "datapoints": [
+            [
+              3.0,
+              1700000160
+            ],
+            [
+              5.0,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-consolidate-min",
+      "targets": [
+        "consolidateBy(metric.a,\"min\")"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.a,\"min\")",
+          "datapoints": [
+            [
+              2.0,
+              1700000160
+            ],
+            [
+              4.0,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-consolidate-first",
+      "targets": [
+        "consolidateBy(metric.a,\"first\")"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.a,\"first\")",
+          "datapoints": [
+            [
+              2.0,
+              1700000160
+            ],
+            [
+              4.0,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-consolidate-last",
+      "targets": [
+        "consolidateBy(metric.a,\"last\")"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.a,\"last\")",
+          "datapoints": [
+            [
+              3.0,
+              1700000160
+            ],
+            [
+              5.0,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-consolidate-avgzero",
+      "targets": [
+        "consolidateBy(metric.b,\"avg_zero\")"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.b,\"avg_zero\")",
+          "datapoints": [
+            [
+              15.0,
+              1700000160
+            ],
+            [
+              20.0,
+              1700000280
+            ],
+            [
+              60.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-cumulative",
+      "targets": [
+        "cumulative(metric.a)"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "consolidateBy(metric.a,\"sum\")",
+          "datapoints": [
+            [
+              5.0,
+              1700000160
+            ],
+            [
+              9.0,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-pipeline-derivative",
+      "targets": [
+        "derivative(consolidateBy(metric.a,\"sum\"))"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "derivative(consolidateBy(metric.a,\"sum\"))",
+          "datapoints": [
+            [
+              2.0,
+              1700000160
+            ],
+            [
+              2.0,
+              1700000280
+            ],
+            [
+              1.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-pipeline-aggregate-reset",
+      "targets": [
+        "sumSeries(consolidateBy(metric.a,\"sum\"),metric.b)"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "sumSeries(consolidateBy(metric.a,\"sum\"),metric.b)",
+          "datapoints": [
+            [
+              17.5,
+              1700000160
+            ],
+            [
+              24.5,
+              1700000280
+            ],
+            [
+              66.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-align-240",
+      "targets": [
+        "metric.a"
+      ],
+      "maxDataPoints": 2,
+      "expected_datapoints": [
+        {
+          "name": "metric.a",
+          "datapoints": [
+            [
+              2.0,
+              1700000100
+            ],
+            [
+              5.0,
+              1700000280
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-delay",
+      "targets": [
+        "delay(metric.a,2)"
+      ],
+      "maxDataPoints": 3,
+      "expected_datapoints": [
+        {
+          "name": "delay(metric.a,2)",
+          "datapoints": [
+            [
+              1.0,
+              1700000160
+            ],
+            [
+              2.5,
+              1700000280
+            ],
+            [
+              4.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mdp-multi-target",
+      "targets": [
+        "metric.a",
+        "scale(metric.b,2)"
+      ],
+      "maxDataPoints": 4,
+      "expected_datapoints": [
+        {
+          "name": "metric.a",
+          "datapoints": [
+            [
+              2.5,
+              1700000160
+            ],
+            [
+              4.5,
+              1700000280
+            ],
+            [
+              6.0,
+              1700000400
+            ]
+          ]
+        },
+        {
+          "name": "scale(metric.b,2)",
+          "datapoints": [
+            [
+              60.0,
+              1700000160
+            ],
+            [
+              80.0,
+              1700000280
+            ],
+            [
+              120.0,
+              1700000400
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

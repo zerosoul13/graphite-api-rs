@@ -6,6 +6,7 @@
 //! starts at the first stored sample strictly after `from` and continues
 //! through `until`, with `null` for missing steps.
 
+use crate::consolidate::ConsolidationFunc;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +33,9 @@ pub struct Series {
     pub step: u64,
     pub values: Vec<Option<f64>>,
     pub tags: BTreeMap<String, String>,
+    /// Per-series consolidation function used by `maxDataPoints` rendering
+    /// (`consolidateBy` / `cumulative`).
+    pub consolidation: ConsolidationFunc,
 }
 
 impl Series {
@@ -52,7 +56,14 @@ impl Series {
             step,
             values,
             tags,
+            consolidation: ConsolidationFunc::Average,
         }
+    }
+
+    /// Set the per-series consolidation function.
+    pub fn with_consolidation(mut self, consolidation: ConsolidationFunc) -> Self {
+        self.consolidation = consolidation;
+        self
     }
 
     pub fn point_count(&self) -> usize {
