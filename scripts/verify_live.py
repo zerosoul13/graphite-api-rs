@@ -456,7 +456,14 @@ def run() -> None:
     # Graphite `/metrics` discovery must not be shadowed by Prometheus output.
     status, body, _ = get("/metrics")
     require(status == 400, f"/metrics without query -> {status} {body[:200]!r}")
-    require(b"missing required query parameter" in body, f"/metrics error body: {body!r}")
+    try:
+        metrics_error = json.loads(body)
+    except Exception as error:  # noqa: BLE001
+        raise Failure(f"/metrics error body is not JSON: {body!r} ({error})")
+    require(
+        metrics_error == {"errors": {"query": "this parameter is required."}},
+        f"/metrics error body: {body!r}",
+    )
     query = urllib.parse.urlencode({"query": "golden.gauge.*", "format": "json"})
     status, body, _ = get("/metrics?" + query)
     require(status == 200, f"/metrics discovery -> {status} {body[:200]!r}")

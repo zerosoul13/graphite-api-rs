@@ -94,7 +94,7 @@
   former padding shim is no longer needed.
 - **Graphite `/metrics`** — Graphite metric discovery (`/metrics/find`
   equivalent); without `query` it returns HTTP 400 with
-  `{"error":"missing required query parameter"}`. Prometheus exposition lives
+  `{"errors":{"query":"this parameter is required."}}`. Prometheus exposition lives
   only on the dedicated `PROMETHEUS_ADDR` listener (`/metrics`, `/health`,
   `/healthz`). If `PROMETHEUS_ADDR` is set to the empty string (compatibility
   mode for the first slice), `/metrics` on the Graphite port serves Prometheus.
