@@ -13,8 +13,9 @@
 //! - `keepLastValue`, `transformNull`
 //! - `seriesByTag`
 //!
-//! Evaluated series follow Graphite-web grid semantics (`(from, until]`, with
-//! the grid starting at the first stored sample strictly after `from`).
+//! Evaluated series follow Graphite-web grid semantics (`(from, until]`): the
+//! aligned grid starts at the first step-aligned slot strictly after `from`
+//! and emits `null` for missing and leading steps.
 
 use crate::config::ApiProfile;
 use crate::metrics::ApiMetrics;
@@ -327,9 +328,12 @@ impl EvalContext<'_> {
 
         let mut result = Vec::new();
         for entry in entries {
-            let Some(points) = grouped.get(&entry.canonical) else {
-                continue;
-            };
+            // An existing series renders the full aligned grid even when the
+            // window contains no stored samples (oracle empty-data behavior).
+            let points: &[(i64, f64)] = grouped
+                .get(&entry.canonical)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let Some(grid) = grid_from_points(points, self.from, self.until, self.step) else {
                 continue;
             };
@@ -770,19 +774,13 @@ impl EvalContext<'_> {
 
         let mut output = Vec::with_capacity(preview_series.len());
         for item in preview_series {
-            // The output grid starts at the first in-window sample (strictly
-            // after the requested `from`) and continues through `until`.
-            let mut out_start: Option<i64> = None;
-            for index in 0..item.values.len() {
-                let timestamp = item.start + index as i64 * step_i;
-                if timestamp > original_from && item.values[index].is_some() {
-                    out_start = Some(timestamp);
-                    break;
-                }
-            }
-            let Some(out_start) = out_start else {
+            // The output grid starts at the first aligned slot strictly after
+            // the requested `from` (leading nulls are emitted) and continues
+            // through `until`.
+            let out_start = original_from + step_i;
+            if out_start > original_until {
                 continue;
-            };
+            }
             let point_count = ((original_until - out_start) as u64 / step) as usize + 1;
             let mut values = Vec::with_capacity(point_count);
             for index in 0..point_count {
@@ -855,6 +853,13 @@ impl EvalContext<'_> {
         }
         let mut output = Vec::with_capacity(series.len());
         for item in series {
+            // Graphite-web/graphite-api summarize spans the aligned grid:
+            // buckets run from the interval-aligned start containing the first
+            // grid slot through the interval-aligned end of the series end,
+            // emitting null placeholders for empty and trailing buckets.
+            let first = item.start - item.start.rem_euclid(interval);
+            let end = item.end - item.end.rem_euclid(interval) + interval;
+            let count = ((end - first) / interval) as usize;
             let mut buckets: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
             for (index, value) in item.values.iter().enumerate() {
                 let Some(value) = value else {
@@ -862,26 +867,27 @@ impl EvalContext<'_> {
                 };
                 let timestamp = item.start + index as i64 * item.step as i64;
                 let bucket = timestamp.div_euclid(interval) * interval;
-                buckets.entry(bucket).or_default().push(*value);
+                if bucket >= first && bucket < end {
+                    buckets.entry(bucket).or_default().push(*value);
+                }
             }
-            if buckets.is_empty() {
-                continue;
-            }
-            let first = *buckets.keys().next().expect("non-empty buckets");
-            let last = *buckets.keys().next_back().expect("non-empty buckets");
-            let count = ((last - first) / interval) as usize + 1;
-            let mut values = vec![None; count];
-            for (bucket, numbers) in buckets {
-                let index = ((bucket - first) / interval) as usize;
-                let aggregated = match func.as_str() {
-                    "sum" => numbers.iter().sum::<f64>(),
-                    "avg" | "average" => numbers.iter().sum::<f64>() / numbers.len() as f64,
-                    "min" => numbers.iter().copied().fold(f64::INFINITY, f64::min),
-                    "max" => numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                    "last" => *numbers.last().expect("non-empty numbers"),
-                    _ => unreachable!("validated aggregation"),
+            let mut values = Vec::with_capacity(count);
+            for index in 0..count {
+                let bucket = first + index as i64 * interval;
+                let aggregated = match buckets.get(&bucket) {
+                    Some(numbers) if !numbers.is_empty() => match func.as_str() {
+                        "sum" => Some(numbers.iter().sum::<f64>()),
+                        "avg" | "average" => {
+                            Some(numbers.iter().sum::<f64>() / numbers.len() as f64)
+                        }
+                        "min" => Some(numbers.iter().copied().fold(f64::INFINITY, f64::min)),
+                        "max" => Some(numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
+                        "last" => Some(*numbers.last().expect("non-empty numbers")),
+                        _ => unreachable!("validated aggregation"),
+                    },
+                    _ => None,
                 };
-                values[index] = aggregated.is_finite().then_some(aggregated);
+                values.push(aggregated.filter(|value| value.is_finite()));
             }
             let name = format!(
                 "summarize({}, \"{}\", \"{}\")",
@@ -894,7 +900,7 @@ impl EvalContext<'_> {
                 name.clone(),
                 name,
                 first,
-                first + count as i64 * interval,
+                end,
                 interval as u64,
                 values,
                 tags,
@@ -1879,6 +1885,144 @@ mod tests {
         let invalid = evaluate_fixture(&source, "seriesByTag('name=gold.tagged.invalid')", window)
             .expect("seriesByTag invalid");
         assert!(invalid.is_empty());
+    }
+
+    #[test]
+    fn aligns_grid_with_leading_nulls_and_empty_windows() {
+        let source = FixtureSource::from_points(vec![
+            ("adv.full", BASE + 60, 1.0),
+            ("adv.full", BASE + 120, 2.0),
+            ("adv.full", BASE + 180, 3.0),
+            ("adv.full", BASE + 240, 4.0),
+            ("adv.gap", BASE + 180, 5.0),
+            ("adv.gap", BASE + 240, 7.0),
+        ]);
+        let window = contract_window(BASE, BASE + 300);
+        assert_series(
+            &source,
+            "adv.gap",
+            window,
+            "adv.gap",
+            BASE + 60,
+            60,
+            &[None, None, Some(5.0), Some(7.0), None],
+        );
+        assert_series(
+            &source,
+            "keepLastValue(adv.gap)",
+            window,
+            "keepLastValue(adv.gap)",
+            BASE + 60,
+            60,
+            &[None, None, Some(5.0), Some(7.0), Some(7.0)],
+        );
+        assert_series(
+            &source,
+            "transformNull(adv.gap,-1)",
+            window,
+            "transformNull(adv.gap,-1)",
+            BASE + 60,
+            60,
+            &[Some(-1.0), Some(-1.0), Some(5.0), Some(7.0), Some(-1.0)],
+        );
+
+        // An existing series over a window with no stored samples renders the
+        // aligned grid of nulls (here the oracle's single collapsed slot).
+        let empty_window = contract_window(BASE + 240, BASE + 300);
+        assert_series(
+            &source,
+            "adv.full",
+            empty_window,
+            "adv.full",
+            BASE + 300,
+            60,
+            &[None],
+        );
+        assert_series(
+            &source,
+            "transformNull(adv.full,-1)",
+            empty_window,
+            "transformNull(adv.full,-1)",
+            BASE + 300,
+            60,
+            &[Some(-1.0)],
+        );
+        assert_series(
+            &source,
+            "keepLastValue(adv.full)",
+            empty_window,
+            "keepLastValue(adv.full)",
+            BASE + 300,
+            60,
+            &[None],
+        );
+        assert_series(
+            &source,
+            "summarize(adv.full,\"2min\",\"sum\")",
+            empty_window,
+            "summarize(adv.full, \"2min\", \"sum\")",
+            BASE + 240,
+            120,
+            &[None, None],
+        );
+    }
+
+    #[test]
+    fn summarize_spans_the_aligned_grid_including_empty_buckets() {
+        let source = FixtureSource::from_points(vec![
+            ("adv.full", BASE + 60, 1.0),
+            ("adv.full", BASE + 120, 2.0),
+            ("adv.full", BASE + 180, 3.0),
+            ("adv.full", BASE + 240, 4.0),
+            ("adv.gap", BASE + 180, 5.0),
+            ("adv.gap", BASE + 240, 7.0),
+        ]);
+        let window = contract_window(BASE, BASE + 300);
+        assert_series(
+            &source,
+            "summarize(adv.full,\"2min\",\"sum\")",
+            window,
+            "summarize(adv.full, \"2min\", \"sum\")",
+            BASE,
+            120,
+            &[Some(1.0), Some(5.0), Some(4.0), None],
+        );
+        assert_series(
+            &source,
+            "summarize(adv.gap,\"2min\",\"sum\")",
+            window,
+            "summarize(adv.gap, \"2min\", \"sum\")",
+            BASE,
+            120,
+            &[None, Some(5.0), Some(7.0), None],
+        );
+        assert_series(
+            &source,
+            "summarize(adv.full,\"1min\",\"sum\")",
+            window,
+            "summarize(adv.full, \"1min\", \"sum\")",
+            BASE + 60,
+            60,
+            &[Some(1.0), Some(2.0), Some(3.0), Some(4.0), None, None],
+        );
+    }
+
+    #[test]
+    fn moving_average_emits_leading_grid_nulls() {
+        let source = FixtureSource::from_points(vec![
+            ("adv.gap", BASE + 180, 5.0),
+            ("adv.gap", BASE + 240, 7.0),
+        ]);
+        let window = contract_window(BASE, BASE + 300);
+        assert_series(
+            &source,
+            "movingAverage(adv.gap,2)",
+            window,
+            "movingAverage(adv.gap,2)",
+            BASE + 60,
+            60,
+            &[None, None, Some(5.0), Some(6.0), Some(7.0)],
+        );
     }
 
     #[test]

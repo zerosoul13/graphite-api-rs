@@ -8,6 +8,19 @@ section before tagging.
 
 ## [Unreleased]
 
+### Changed
+
+- Align the render grid with pinned Graphite-web 1.1.10 and graphite-api 1.1.3
+  (BRO-49, contract v0.3.0): every existing series starts at the first
+  step-aligned slot strictly after `from` with leading `null`s; an existing
+  series over an empty-data window returns the aligned null grid instead of
+  `[]`; `summarize` buckets span the aligned grid including empty and trailing
+  null buckets; `movingAverage` output uses the aligned grid start; the unified
+  grid removes the graphite-web `local=1`/`noCache=1` padding shim.
+- Mirror Whisper's fetch bounds with `RETENTION_SECONDS` (default `86400`):
+  windows entirely beyond retention return `[]` and boundary-crossing windows
+  are clipped before grid alignment.
+
 ### Added
 
 - Query/render benchmark harness (`bench/loadtest.py`, `bench/bench.py`) against

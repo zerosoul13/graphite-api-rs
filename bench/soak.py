@@ -239,7 +239,21 @@ def run_retention_probes(
         H.render_path("bench.soak.old", anchor - 120, anchor),
         timeout,
     )
-    passed = status == 200 and payload == []
+    # Contract v0.3.0 (BRO-49): an existing series over a window with no stored
+    # samples renders the aligned all-null grid, so absence of the stale value
+    # is shown by either [] or an all-null series (never the 25h-old value 42).
+    def _all_null(series_list: list[dict[str, object]] | None) -> bool:
+        if not series_list:
+            return True
+        for series in series_list:
+            points = series.get("datapoints", [])
+            if not isinstance(points, list) or not points:
+                return False
+            if any(point[0] is not None for point in points):
+                return False
+        return True
+
+    passed = status == 200 and _all_null(payload)
     probes.append(
         {
             "name": "stale_point_outside_active_window",

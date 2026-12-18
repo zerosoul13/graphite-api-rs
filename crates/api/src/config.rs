@@ -60,6 +60,9 @@ pub struct Config {
     pub default_step_seconds: u64,
     /// Hard cap on the requested time range, in seconds.
     pub max_range_seconds: i64,
+    /// Effective retention window used to mirror Whisper's fetch bounds
+    /// (`until < now - retention` returns no data). Defaults to 24 hours.
+    pub retention_seconds: i64,
     /// Reference profile for divergence-prone functions.
     pub profile: ApiProfile,
 }
@@ -82,6 +85,7 @@ impl Config {
             prometheus_addr: env_or("PROMETHEUS_ADDR", "0.0.0.0:9112"),
             default_step_seconds: env_parse("DEFAULT_STEP_SECONDS", 60)?,
             max_range_seconds: env_parse("MAX_RANGE_SECONDS", 31 * 24 * 60 * 60)?,
+            retention_seconds: env_parse("RETENTION_SECONDS", 24 * 60 * 60)?,
             profile,
         };
         if !valid_identifier(&config.database) || !valid_identifier(&config.table) {
@@ -94,6 +98,9 @@ impl Config {
         }
         if config.max_range_seconds <= 0 {
             return Err("MAX_RANGE_SECONDS must be greater than zero".into());
+        }
+        if config.retention_seconds <= 0 {
+            return Err("RETENTION_SECONDS must be greater than zero".into());
         }
         validate_listen_addr("HTTP_ADDR", &config.http_addr)?;
         if !config.prometheus_addr.trim().is_empty() {
@@ -130,8 +137,8 @@ fn reject_legacy_config_file(value: Option<&str>) -> Result<(), String> {
         return Err(format!(
             "GRAPHITE_API_CONFIG (`{path}`) is not supported: legacy graphite-api YAML/Python \
              configuration files are not parsed by this port; configure CLICKHOUSE_*, \
-             HTTP_ADDR, PROMETHEUS_ADDR, DEFAULT_STEP_SECONDS, MAX_RANGE_SECONDS and \
-             GRAPHITE_API_PROFILE instead"
+             HTTP_ADDR, PROMETHEUS_ADDR, DEFAULT_STEP_SECONDS, MAX_RANGE_SECONDS, \
+             RETENTION_SECONDS and GRAPHITE_API_PROFILE instead"
         ));
     }
     Ok(())

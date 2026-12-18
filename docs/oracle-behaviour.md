@@ -3,7 +3,7 @@
 ## References used
 
 - Primary reference profile: Graphite-web / Whisper semantics as pinned by the
-  `graphite-rs-stack` conformance contract 0.1.0 (approved 2026-12-17;
+  `graphite-rs-stack` conformance contract 0.3.0 (revision of approved 0.1.0;
   `DROP-API-*`, `DROP-FN-*`, `DROP-TAG-*`, `DROP-VAL-01`).
 - Legacy profile: `brutasse/graphite-api` 1.1.3 — used for the documented
   `movingAverage` divergence, selected with `GRAPHITE_API_PROFILE=graphite-api`.
@@ -22,10 +22,18 @@
   before evaluation; a window that begins after `now` returns an empty series
   list. Future-dated samples are therefore never visible through render
   (`DROP-TIME-03`), even if an ingest path accepted them.
-- **Grid** — timestamps are aligned to `step` (default 60 s). A series begins
-  at the first bucket containing an in-window sample (leading empty steps are
-  not emitted) and continues through `until`, with missing buckets rendered as
-  `null`. Empty windows produce no series.
+- **Grid** — timestamps are aligned to `step` (default 60 s). The aligned grid
+  starts at the first step-aligned slot strictly after `from` and continues
+  through the last step-aligned slot not after `until`; the full grid is
+  emitted for an existing series, with missing and leading steps rendered as
+  `null`. An existing series over a window with no stored samples returns the
+  aligned all-`null` grid (for a collapsed same-step window, the oracle's
+  single `null` datapoint) rather than `[]`. A metric that does not exist, a
+  window entirely in the future, or a window entirely beyond the effective
+  retention window returns no series.
+- **Retention fetch bounds** — render mirrors Whisper's `file_fetch`: a window
+  with `until < now - RETENTION_SECONDS` returns `[]`, and a window crossing
+  the boundary is clipped to `now - RETENTION_SECONDS` before grid alignment.
 - **Consolidation** — when `maxDataPoints` forces a larger step, points are
   averaged per bucket; the step is rounded up to a multiple of the default
   step.
@@ -42,10 +50,9 @@
   `name,value,...` rows with empty cells for nulls and RFC-style quoting of
   names containing commas/quotes/newlines.
 - **graphite-web remote fetch** — `RemoteReader` requests with `local=1`/`noCache=1`
-  receive series padded with leading `null`s from the first grid slot after
-  `from`, matching the grid-aligned storage view graphite-web expects before it
-  evaluates functions locally. Direct clients keep the `DROP-API-02`
-  first-in-window-sample start.
+  evaluate Graphite functions locally against the same grid-aligned series with
+  leading `null`s that every render client receives (`DROP-API-02`); the
+  former padding shim is no longer needed.
 - **Graphite `/metrics`** — Graphite metric discovery (`/metrics/find`
   equivalent); without `query` it returns HTTP 400 with
   `{"error":"missing required query parameter"}`. Prometheus exposition lives
@@ -64,7 +71,9 @@ Canonical names follow Graphite formatting:
   `transformNull(metric,-1)`, `divideSeries(a,b)` use trimmed numeric
   formatting.
 - `summarize(metric, "2min", "sum")` preserves the quoted arguments and adds
-  spaces after commas, matching graphite-web.
+  spaces after commas, matching graphite-web. Its buckets span the aligned
+  grid from the interval-aligned start through the interval-aligned end and
+  include empty/trailing `null` buckets.
 - `alias(...)` replaces the name verbatim; `aliasByNode` returns the selected
   dot segments joined by `.`; `seriesByTag` returns canonical metric names.
 
@@ -87,9 +96,11 @@ Canonical names follow Graphite formatting:
    functions**, and **no non-starter function catalog** beyond the table in
    the README.
 5. **Storage retention** (`DROP-STO-02`) is enforced by the ingest/storage
-   port at write time; the API serves whatever ClickHouse exposes inside the
-   requested non-future window. The demo ClickHouse TTL remains asynchronous
-   and is not relied on for the 24-hour effective window.
+   port at write time; the render path additionally mirrors Whisper's fetch
+   bounds with `RETENTION_SECONDS` (default `86400`) so windows older than the
+   effective retention return `[]` and boundary-crossing windows are clipped.
+   The demo ClickHouse TTL remains asynchronous and is not relied on for the
+   24-hour effective window.
 6. **Prometheus metrics are not a drop-in compatibility surface** — they follow
    the separate Brownfield metrics contract and are explicitly excluded from
    the drop-in contract.
