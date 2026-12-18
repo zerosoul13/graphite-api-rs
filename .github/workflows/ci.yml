@@ -60,6 +60,13 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Unit and integration tests
         run: cargo test --workspace
+      - name: Live ClickHouse readiness fault/recovery test
+        env:
+          CLICKHOUSE_URL: http://127.0.0.1:8123
+          CLICKHOUSE_USER: brownfield
+          CLICKHOUSE_PASSWORD: brownfield-demo
+          CLICKHOUSE_DATABASE: graphite
+        run: cargo test --test live_readiness -- --ignored --nocapture
       - name: Live ClickHouse verification
         env:
           CLICKHOUSE_URL: http://127.0.0.1:8123

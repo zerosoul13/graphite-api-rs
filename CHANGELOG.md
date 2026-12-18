@@ -8,6 +8,17 @@ section before tagging.
 
 ## [Unreleased]
 
+### Fixed
+
+- `/readyz` no longer reports false-green when ClickHouse is reachable but the
+  configured `CLICKHOUSE_DATABASE.CLICKHOUSE_TABLE` is missing, renamed, or
+  unreadable (BRO-55 / DEF-002). `ClickHouseSource::ping` still checks `SELECT 1`
+  connectivity, then probes the validated, backtick-quoted configured table with
+  `SELECT 1 FROM <db>.<table> LIMIT 0`; unknown-table, privilege, and auth errors
+  return HTTP 503, and recovery is automatic once the table is restored. Added
+  mock-fault integration coverage (missing/unreadable/auth plus `/render`
+  agreement) and an ignored live ClickHouse test wired into CI.
+
 ### Changed
 
 - Align the render grid with pinned Graphite-web 1.1.10 and graphite-api 1.1.3
