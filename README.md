@@ -60,7 +60,11 @@ No row in this repository is currently **Proven drop-in**.
 - `GET /metrics/index.json` — canonical metric names.
 - `GET /version` — API version string.
 - `GET /healthz`, `GET /readyz` on the Graphite port (`9112`-style Prometheus
-  listener also serves `/health` and `/healthz`).
+  listener also serves `/health` and `/healthz`). `/readyz` checks ClickHouse
+  connectivity (`SELECT 1`) and probes the configured
+  `CLICKHOUSE_DATABASE.CLICKHOUSE_TABLE` (`SELECT 1 FROM <db>.<table> LIMIT 0`),
+  returning HTTP 503 when the database/table is missing, renamed, or unreadable
+  (including auth failures) and recovering to 200 when it is restored.
 - **graphite-web remote-storage compatibility** — every render response is now
   aligned to the requested grid with leading `null`s, so graphite-web's
   `RemoteReader` (`local=1`/`noCache=1`) and direct API/conformance clients
@@ -184,6 +188,17 @@ CLICKHOUSE_USER=brownfield CLICKHOUSE_PASSWORD=brownfield-demo \
 GRAPHITE_API_URL=http://127.0.0.1:8080 \
 GRAPHITE_API_PROMETHEUS_URL=http://127.0.0.1:9112 \
 python3 scripts/verify_live.py
+```
+
+The live readiness regression test (missing database/table, renamed table, and
+recovery) is `#[ignore]`d by default and runs in the CI `rust` job with
+`--ignored`:
+
+```bash
+CLICKHOUSE_URL=http://127.0.0.1:8123 \
+CLICKHOUSE_USER=brownfield CLICKHOUSE_PASSWORD=brownfield-demo \
+CLICKHOUSE_DATABASE=graphite \
+cargo test --test live_readiness -- --ignored --nocapture
 ```
 
 ### Golden-signal conformance suite

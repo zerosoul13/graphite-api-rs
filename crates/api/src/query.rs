@@ -4,7 +4,7 @@
 //! (`param_m{n}`) so they can never be interpolated into SQL text. The table
 //! and database names are validated SQL identifiers before use.
 
-use crate::config::Config;
+use crate::config::{Config, valid_identifier};
 use crate::metrics::ApiMetrics;
 use crate::series::MetricMeta;
 use std::sync::Arc;
@@ -26,8 +26,9 @@ pub trait MetricSource: Send + Sync {
     fn fetch_points(&self, names: &[String], start: i64, end: i64)
     -> Result<Vec<PointRow>, String>;
 
-    /// Liveness probe used by `/readyz`. The default checks metadata access;
-    /// `ClickHouseSource` overrides this with a lightweight `SELECT 1`.
+    /// Readiness probe used by `/readyz`. The default checks metadata access;
+    /// `ClickHouseSource` overrides this with connectivity (`SELECT 1`) plus a
+    /// `LIMIT 0` probe against the configured `database.table`.
     fn ping(&self) -> bool {
         self.metric_meta().is_ok()
     }
@@ -81,12 +82,33 @@ impl ClickHouseSource {
         }
     }
 
-    /// Issue `SELECT 1` to check ClickHouse availability.
-    pub fn ping(&self) -> bool {
-        match self.execute("SELECT 1", &[]) {
-            Ok(body) => body.trim() == "1",
-            Err(_) => false,
+    /// Build the table readiness probe, refusing unsafe configured identifiers.
+    fn table_probe_sql(&self) -> Result<String, String> {
+        if !valid_identifier(&self.config.database) || !valid_identifier(&self.config.table) {
+            return Err(
+                "CLICKHOUSE_DATABASE and CLICKHOUSE_TABLE must be simple SQL identifiers".into(),
+            );
         }
+        Ok(format!("SELECT 1 FROM {} LIMIT 0", self.config.table_ref()))
+    }
+
+    /// Check ClickHouse connectivity and that the configured table is queryable.
+    ///
+    /// `SELECT 1` alone is a false-green when the configured database/table is
+    /// missing, renamed, or unreadable while ClickHouse itself is reachable:
+    /// `/readyz` would return 200 while every render fails with `Unknown table`.
+    /// Keep the connectivity probe, then probe the configured table with
+    /// `LIMIT 0` (safe backtick-quoted identifiers) and require HTTP success.
+    pub fn ping(&self) -> bool {
+        let table_probe = match self.table_probe_sql() {
+            Ok(sql) => sql,
+            Err(_) => return false,
+        };
+        match self.execute("SELECT 1", &[]) {
+            Ok(body) if body.trim() == "1" => {}
+            _ => return false,
+        }
+        self.execute(&table_probe, &[]).is_ok()
     }
 
     fn query_metric_meta(&self) -> Result<Vec<MetricMeta>, String> {
@@ -246,6 +268,47 @@ fn parse_points(body: &str) -> Result<Vec<PointRow>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ApiProfile;
+
+    fn test_config(database: &str, table: &str) -> Config {
+        Config {
+            clickhouse_url: "http://127.0.0.1:1".into(),
+            database: database.into(),
+            table: table.into(),
+            user: "brownfield".into(),
+            password: "brownfield-demo".into(),
+            http_addr: "127.0.0.1:0".into(),
+            prometheus_addr: "127.0.0.1:0".into(),
+            default_step_seconds: 60,
+            max_range_seconds: 86_400,
+            retention_seconds: 86_400,
+            profile: ApiProfile::GraphiteWeb,
+        }
+    }
+
+    #[test]
+    fn table_probe_uses_quoted_configured_table_and_rejects_unsafe_identifiers() {
+        let source = ClickHouseSource::new(
+            test_config("graphite", "metrics"),
+            Arc::new(ApiMetrics::new()),
+        );
+        assert_eq!(
+            source.table_probe_sql().unwrap(),
+            "SELECT 1 FROM `graphite`.`metrics` LIMIT 0"
+        );
+
+        for (database, table) in [
+            ("graphite.metrics", "metrics"),
+            ("graphite", "metrics; DROP TABLE metrics"),
+            ("graphite", ""),
+            ("", "metrics"),
+        ] {
+            let source =
+                ClickHouseSource::new(test_config(database, table), Arc::new(ApiMetrics::new()));
+            assert!(source.table_probe_sql().is_err(), "{database}.{table}");
+            assert!(!source.ping(), "unsafe config must not report ready");
+        }
+    }
 
     #[test]
     fn parses_metadata_and_points() {

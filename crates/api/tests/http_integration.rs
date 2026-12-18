@@ -131,6 +131,102 @@ fn spawn_mock_clickhouse() -> (String, QueryLog) {
     (format!("http://{addr}"), log)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TableProbeFault {
+    None,
+    MissingTable,
+    UnreadableTable,
+    AuthFailure,
+}
+
+type FaultState = Arc<Mutex<TableProbeFault>>;
+
+/// Mock ClickHouse whose table-related failures can be toggled at runtime.
+///
+/// `SELECT 1` connectivity keeps succeeding for table faults, matching the
+/// false-green environment where ClickHouse is reachable but the configured
+/// table is missing, renamed, or unreadable.
+fn spawn_fault_injectable_clickhouse() -> (String, QueryLog, FaultState) {
+    let server = Server::http("127.0.0.1:0").expect("bind mock ClickHouse");
+    let addr = server.server_addr().to_ip().expect("socket address");
+    let log: QueryLog = Arc::new(Mutex::new(Vec::new()));
+    let log_clone = Arc::clone(&log);
+    let fault: FaultState = Arc::new(Mutex::new(TableProbeFault::None));
+    let fault_clone = Arc::clone(&fault);
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let url = request.url().to_string();
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            log_clone.lock().unwrap().push((url.clone(), body.clone()));
+            let current_fault = *fault_clone.lock().unwrap();
+            let is_connectivity_probe = body.trim() == "SELECT 1";
+            let is_table_probe = body.trim_start().starts_with("SELECT 1 FROM");
+
+            let (status, response_body) = match current_fault {
+                TableProbeFault::AuthFailure => (
+                    403,
+                    "Code: 516. DB::Exception: Authentication failed: password is incorrect"
+                        .to_string(),
+                ),
+                TableProbeFault::MissingTable if !is_connectivity_probe => (
+                    404,
+                    "Code: 60. DB::Exception: Unknown table expression identifier \
+                     'graphite.metrics' in scope SELECT 1 FROM `graphite`.`metrics` LIMIT 0. \
+                     (UNKNOWN_TABLE)"
+                        .to_string(),
+                ),
+                TableProbeFault::UnreadableTable if !is_connectivity_probe => (
+                    403,
+                    "Code: 497. DB::Exception: brownfield: Not enough privileges. \
+                     (ACCESS_DENIED)"
+                        .to_string(),
+                ),
+                _ if is_table_probe => (200, String::new()),
+                _ if is_connectivity_probe => (200, "1\n".to_string()),
+                _ if body.contains("GROUP BY metric") => {
+                    (200, format!("golden.gauge.cpu\t{BASE}\t{}\n", BASE + 120))
+                }
+                _ => {
+                    let times = parse_to_date_times(&body);
+                    let start = times.first().copied().unwrap_or(i64::MIN);
+                    let end = times.get(1).copied().unwrap_or(i64::MAX);
+                    let parsed: Vec<(String, String)> = form_urlencoded::parse(
+                        url.split_once('?')
+                            .map(|(_, query)| query)
+                            .unwrap_or("")
+                            .as_bytes(),
+                    )
+                    .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                    .collect();
+                    let names: Vec<&str> = parsed
+                        .iter()
+                        .filter(|(key, _)| key.starts_with("param_m"))
+                        .map(|(_, value)| value.as_str())
+                        .collect();
+                    let mut out = String::new();
+                    for (offset, value) in [(0, 20.0), (60, 24.0), (120, 28.0)] {
+                        let timestamp = BASE + offset;
+                        if names.contains(&"golden.gauge.cpu")
+                            && timestamp >= start
+                            && timestamp < end
+                        {
+                            out.push_str(&format!("golden.gauge.cpu\t{timestamp}\t{value}\n"));
+                        }
+                    }
+                    (200, out)
+                }
+            };
+            let header = Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap();
+            let response = Response::from_string(response_body)
+                .with_status_code(status)
+                .with_header(header);
+            let _ = request.respond(response);
+        }
+    });
+    (format!("http://{addr}"), log, fault)
+}
+
 fn parse_to_date_times(sql: &str) -> Vec<i64> {
     let mut out = Vec::new();
     let mut rest = sql;
@@ -373,6 +469,85 @@ fn spawn_api_server(state: Arc<AppState>) -> String {
         }
     });
     format!("http://{addr}")
+}
+
+#[test]
+fn readyz_probes_configured_table_and_fails_on_errors_and_recovers() {
+    let (url, log, fault) = spawn_fault_injectable_clickhouse();
+    let state = build_state(&url);
+    let render_params = QueryParams::parse(&format!(
+        "target=golden.gauge.cpu&from={}&until={}&format=json&now={}",
+        BASE - 60,
+        BASE + 120,
+        NOW
+    ));
+
+    let ready = dispatch("/readyz", &QueryParams::default(), &state);
+    assert_eq!(
+        ready.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&ready.body)
+    );
+    assert_eq!(dispatch("/render", &render_params, &state).status, 200);
+    {
+        let logged = log.lock().unwrap();
+        assert!(
+            logged.iter().any(|(_, body)| body.trim() == "SELECT 1"),
+            "connectivity probe was not sent: {logged:?}"
+        );
+        assert!(
+            logged
+                .iter()
+                .any(|(_, body)| body.trim() == "SELECT 1 FROM `graphite`.`metrics` LIMIT 0"),
+            "configured table probe was not sent: {logged:?}"
+        );
+    }
+
+    for (fault_mode, expected_fragment) in [
+        (TableProbeFault::MissingTable, "Unknown table"),
+        (TableProbeFault::UnreadableTable, "ACCESS_DENIED"),
+        (TableProbeFault::AuthFailure, "Authentication failed"),
+    ] {
+        *fault.lock().unwrap() = fault_mode;
+
+        let ready = dispatch("/readyz", &QueryParams::default(), &state);
+        assert_eq!(
+            ready.status,
+            503,
+            "{fault_mode:?}: body {}",
+            String::from_utf8_lossy(&ready.body)
+        );
+
+        let render = dispatch("/render", &render_params, &state);
+        assert_eq!(
+            render.status,
+            503,
+            "{fault_mode:?}: body {}",
+            String::from_utf8_lossy(&render.body)
+        );
+        let render_body = String::from_utf8_lossy(&render.body);
+        assert!(
+            render_body.contains(expected_fragment),
+            "{fault_mode:?}: expected {expected_fragment:?} in {render_body}"
+        );
+
+        *fault.lock().unwrap() = TableProbeFault::None;
+        let recovered = dispatch("/readyz", &QueryParams::default(), &state);
+        assert_eq!(
+            recovered.status,
+            200,
+            "recovery after {fault_mode:?}: body {}",
+            String::from_utf8_lossy(&recovered.body)
+        );
+        let recovered_render = dispatch("/render", &render_params, &state);
+        assert_eq!(
+            recovered_render.status,
+            200,
+            "render recovery after {fault_mode:?}: body {}",
+            String::from_utf8_lossy(&recovered_render.body)
+        );
+    }
 }
 
 #[test]
