@@ -1327,6 +1327,50 @@ mod tests {
     }
 
     #[test]
+    fn catalog_aggregates_duplicate_metadata_rows_without_final() {
+        // Dropping FINAL from the metadata query is safe because min/max
+        // timestamps are invariant under ReplacingMergeTree duplicate collapse
+        // (duplicates share the ORDER BY key `(metric, timestamp)`). Duplicate
+        // rows for one raw metric or canonicalized tagged name must still merge
+        // to the same bounds.
+        let metadata = vec![
+            MetricMeta {
+                name: "dup.metric".into(),
+                min_ts: 100,
+                max_ts: 200,
+            },
+            MetricMeta {
+                name: "dup.metric".into(),
+                min_ts: 60,
+                max_ts: 300,
+            },
+            MetricMeta {
+                name: "dup.tagged;b=2;a=1".into(),
+                min_ts: 100,
+                max_ts: 200,
+            },
+            MetricMeta {
+                name: "dup.tagged;a=1;b=2".into(),
+                min_ts: 40,
+                max_ts: 260,
+            },
+        ];
+        let catalog = MetricCatalog::from_metadata(&metadata);
+        assert_eq!(catalog.entries.len(), 2);
+        let dup = catalog.entries.get("dup.metric").unwrap();
+        assert_eq!((dup.min_ts, dup.max_ts), (60, 300));
+        let tagged = catalog.entries.get("dup.tagged;a=1;b=2").unwrap();
+        assert_eq!((tagged.min_ts, tagged.max_ts), (40, 260));
+        let canonical = catalog.canonical_meta();
+        assert_eq!(canonical.len(), 2);
+        let dup_meta = canonical
+            .iter()
+            .find(|meta| meta.name == "dup.metric")
+            .unwrap();
+        assert_eq!((dup_meta.min_ts, dup_meta.max_ts), (60, 300));
+    }
+
+    #[test]
     fn consolidates_points_into_grid_buckets() {
         let values = consolidate_into_grid(
             &[(60, 2.0), (120, 4.0), (180, 6.0), (240, 8.0)],
