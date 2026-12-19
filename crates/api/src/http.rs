@@ -28,7 +28,7 @@ use crate::functions::Evaluator;
 use crate::metrics::ApiMetrics;
 use crate::query::MetricSource;
 use crate::series::{
-    FindNode, MetricMeta, Series, Window, align_window, find_nodes, now_unix, resolve_time,
+    FindNode, MetricMeta, Series, align_window, find_nodes, now_unix, resolve_time,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

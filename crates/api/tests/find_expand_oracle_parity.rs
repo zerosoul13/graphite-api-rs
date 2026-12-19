@@ -95,6 +95,7 @@ fn build_state(clickhouse_url: &str) -> AppState {
         prometheus_addr: "127.0.0.1:0".into(),
         default_step_seconds: 60,
         max_range_seconds: 31 * 24 * 60 * 60,
+        retention_seconds: 86_400,
         profile: graphite_api::config::ApiProfile::GraphiteWeb,
     };
     let metrics = Arc::new(ApiMetrics::new());
