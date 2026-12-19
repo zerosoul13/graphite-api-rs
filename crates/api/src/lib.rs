@@ -18,3 +18,4 @@ pub mod http;
 pub mod metrics;
 pub mod query;
 pub mod series;
+pub mod tags;

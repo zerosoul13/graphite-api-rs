@@ -460,6 +460,140 @@ fn find_index_tags_and_prometheus_surface() {
     assert_eq!(tags["name"], "golden.gauge.cpu");
 }
 
+#[test]
+fn tag_autocomplete_endpoints_match_grafana_and_graphite_web_shapes() {
+    let (url, _log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+
+    // Exact request graphite-web's RemoteFinder makes for Grafana's Graphite
+    // datasource tag fetch: must be 200 JSON, never 404.
+    let tags = dispatch(
+        "/tags/autoComplete/tags",
+        &QueryParams::parse("tagPrefix=&limit=5000&local=1"),
+        &state,
+    );
+    assert_eq!(
+        tags.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&tags.body)
+    );
+    assert_eq!(tags.content_type, "application/json");
+    let payload: serde_json::Value = serde_json::from_slice(&tags.body).expect("tags json");
+    assert_eq!(payload, serde_json::json!(["host", "name", "region"]));
+
+    let prefixed = dispatch(
+        "/tags/autoComplete/tags",
+        &QueryParams::parse("tagPrefix=ho&limit=5000&local=1"),
+        &state,
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&prefixed.body).expect("tags json");
+    assert_eq!(payload, serde_json::json!(["host"]));
+
+    let by_expr = dispatch(
+        "/tags/autoComplete/tags",
+        &QueryParams::parse("expr=name=gold.tagged.cpu&limit=5000&local=1"),
+        &state,
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&by_expr.body).expect("tags json");
+    assert_eq!(payload, serde_json::json!(["host", "region"]));
+
+    let by_expr_array = dispatch(
+        "/tags/autoComplete/tags",
+        &QueryParams::parse("expr[]=name=gold.tagged.cpu&limit=5000"),
+        &state,
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&by_expr_array.body).expect("tags json");
+    assert_eq!(payload, serde_json::json!(["host", "region"]));
+
+    // Empty result is a valid JSON array, not 404.
+    let empty_tags = dispatch(
+        "/tags/autoComplete/tags",
+        &QueryParams::parse("expr=name=gold.missing&limit=5000&local=1"),
+        &state,
+    );
+    assert_eq!(empty_tags.status, 200);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&empty_tags.body).unwrap(),
+        serde_json::json!([])
+    );
+
+    let values = dispatch(
+        "/tags/autoComplete/values",
+        &QueryParams::parse("tag=host&limit=5000&local=1"),
+        &state,
+    );
+    assert_eq!(
+        values.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&values.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&values.body).expect("values json");
+    assert_eq!(payload, serde_json::json!(["web1", "web2"]));
+
+    let prefixed_values = dispatch(
+        "/tags/autoComplete/values",
+        &QueryParams::parse("tag=host&valuePrefix=web1&limit=5000&local=1"),
+        &state,
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&prefixed_values.body).expect("values json");
+    assert_eq!(payload, serde_json::json!(["web1"]));
+
+    let values_by_expr = dispatch(
+        "/tags/autoComplete/values",
+        &QueryParams::parse("expr=name=gold.tagged.cpu&tag=host&limit=5000&local=1"),
+        &state,
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&values_by_expr.body).expect("values json");
+    assert_eq!(payload, serde_json::json!(["web1", "web2"]));
+
+    let missing_tag = dispatch(
+        "/tags/autoComplete/values",
+        &QueryParams::parse("limit=5000&local=1"),
+        &state,
+    );
+    assert_eq!(missing_tag.status, 400);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&missing_tag.body).unwrap(),
+        serde_json::json!({"error": "no tag specified"})
+    );
+
+    // Real HTTP: POST form-encoded bodies and non-GET/POST methods (405).
+    let state = Arc::new(state);
+    let api = spawn_api_server(state);
+    let posted_tags: String = ureq::post(&format!("{api}/tags/autoComplete/tags"))
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string("tagPrefix=&limit=5000&local=1")
+        .expect("POST tags autocomplete")
+        .into_string()
+        .expect("POST tags body");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&posted_tags).unwrap(),
+        serde_json::json!(["host", "name", "region"])
+    );
+    let posted_values: String = ureq::post(&format!("{api}/tags/autoComplete/values"))
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string("expr=name=gold.tagged.cpu&tag=host&limit=5000")
+        .expect("POST values autocomplete")
+        .into_string()
+        .expect("POST values body");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&posted_values).unwrap(),
+        serde_json::json!(["web1", "web2"])
+    );
+    match ureq::put(&format!("{api}/tags/autoComplete/tags"))
+        .set("Content-Type", "application/x-www-form-urlencoded")
+        .send_string("tagPrefix=&limit=5000")
+    {
+        Err(ureq::Error::Status(code, _)) => assert_eq!(code, 405),
+        other => panic!("expected 405 for PUT tags autocomplete, got {other:?}"),
+    }
+}
+
 fn spawn_api_server(state: Arc<AppState>) -> String {
     let server = Server::http("127.0.0.1:0").expect("bind API server");
     let addr = server.server_addr().to_ip().expect("socket address");

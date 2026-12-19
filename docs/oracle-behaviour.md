@@ -88,6 +88,21 @@
 - **CSV render** — `Target` header with timestamps from the first series, then
   `name,value,...` rows with empty cells for nulls and RFC-style quoting of
   names containing commas/quotes/newlines.
+- **Tag autocomplete (`/tags/autoComplete/tags`, `/tags/autoComplete/values`)** —
+  oracle graphite-web 1.1.10 tag views and `BaseTagDB` auto-completion, served
+  from the canonical ClickHouse metric catalog (each valid metric contributes
+  the implicit `name` tag plus its `;k=v` tags; malformed raw names are hidden).
+  Both endpoints accept `GET` and form-encoded `POST`, read `expr` before falling
+  back to `expr[]`, and accept but ignore `local`. `tagPrefix`/`valuePrefix`
+  are literal start prefixes. Tag expressions support `=`, `!=`, `=~`, and
+  `!=~` with start-anchored regexes; missing tags have value `""`, and at least
+  one expression must not match the empty string. Results are unique,
+  lexicographically sorted JSON string arrays limited by `limit` (default 100;
+  explicit `limit=0` returns `[]`, matching graphite-web's `Store` slicing). An
+  empty match is `[]`, never 404; non-GET/POST methods return 405.
+  `/tags/autoComplete/values` requires a non-empty `tag` (`400
+  {"error":"no tag specified"}` otherwise) and only considers series that carry
+  a non-empty value for that tag.
 - **graphite-web remote fetch** — `RemoteReader` requests with `local=1`/`noCache=1`
   evaluate Graphite functions locally against the same grid-aligned series with
   leading `null`s that every render client receives (`DROP-API-02`); the

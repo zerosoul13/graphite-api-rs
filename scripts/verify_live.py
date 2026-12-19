@@ -432,6 +432,80 @@ def run() -> None:
     require(payload == [], f"invalid tagged metric returned series: {payload}")
     print("PASS: contract tags/seriesByTag")
 
+    # Graphite-web RemoteFinder tag autocomplete: Grafana's Graphite datasource
+    # tag fetch calls GET /tags/autoComplete/tags?tagPrefix=&limit=5000&local=1
+    # and decodes the response as a JSON list (BRO-126).
+    status, body, headers = get(
+        "/tags/autoComplete/tags",
+        {"tagPrefix": "", "limit": "5000", "local": "1"},
+    )
+    require(
+        status == 200,
+        f"/tags/autoComplete/tags Grafana fetch -> {status} {body[:200]!r}",
+    )
+    content_type = headers.get("Content-Type") or headers.get("content-type") or ""
+    require(
+        content_type.startswith("application/json"),
+        f"/tags/autoComplete/tags content type {content_type!r}",
+    )
+    tags_payload = json.loads(body.decode("utf-8"))
+    require(
+        isinstance(tags_payload, list),
+        f"/tags/autoComplete/tags did not return a JSON list: {tags_payload!r}",
+    )
+    for tag in ("host", "name", "region"):
+        require(tag in tags_payload, f"/tags/autoComplete/tags missing {tag!r}: {tags_payload}")
+    require(
+        tags_payload == sorted(tags_payload),
+        f"/tags/autoComplete/tags not deterministically sorted: {tags_payload}",
+    )
+    status, body, _ = get(
+        "/tags/autoComplete/tags",
+        {"tagPrefix": "ho", "limit": "5000", "local": "1"},
+    )
+    require(status == 200 and json.loads(body) == ["host"], f"tagPrefix filter -> {status} {body!r}")
+    query = [("expr[]", "name=gold.tagged.cpu"), ("limit", "5000"), ("local", "1")]
+    status, body, _ = get("/tags/autoComplete/tags", query)
+    require(
+        status == 200 and json.loads(body) == ["host", "region"],
+        f"expr[] name=gold.tagged.cpu -> {status} {body!r}",
+    )
+    status, body, _ = get(
+        "/tags/autoComplete/tags",
+        {"expr": "name=gold.missing", "limit": "5000", "local": "1"},
+    )
+    require(status == 200 and json.loads(body) == [], f"empty tag result -> {status} {body!r}")
+
+    status, body, _ = get(
+        "/tags/autoComplete/values",
+        {"tag": "host", "limit": "5000", "local": "1"},
+    )
+    require(
+        status == 200 and json.loads(body) == ["web1", "web2"],
+        f"/tags/autoComplete/values tag=host -> {status} {body!r}",
+    )
+    status, body, _ = get(
+        "/tags/autoComplete/values",
+        {"tag": "host", "valuePrefix": "web1", "limit": "5000", "local": "1"},
+    )
+    require(
+        status == 200 and json.loads(body) == ["web1"],
+        f"valuePrefix filter -> {status} {body!r}",
+    )
+    query = [("expr", "name=gold.tagged.cpu"), ("tag", "host"), ("limit", "5000"), ("local", "1")]
+    status, body, _ = get("/tags/autoComplete/values", query)
+    require(
+        status == 200 and json.loads(body) == ["web1", "web2"],
+        f"values with expr -> {status} {body!r}",
+    )
+    status, body, _ = get("/tags/autoComplete/values", {"limit": "5000", "local": "1"})
+    require(status == 400, f"values without tag -> {status} {body[:200]!r}")
+    require(
+        json.loads(body) == {"error": "no tag specified"},
+        f"values without tag error body: {body!r}",
+    )
+    print("PASS: /tags/autoComplete/tags and values (Grafana tag fetch)")
+
     payload = render(["golden.gauge.cpu"], base - 60, base + 19 * 60)
     require(len(payload) == 1 and len(payload[0]["datapoints"]) == 20, "maxDataPoints baseline failed")
     query = [

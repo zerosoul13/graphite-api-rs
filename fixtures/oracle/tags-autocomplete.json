@@ -1,0 +1,579 @@
+{
+  "cases": [
+    {
+      "body": [
+        "device",
+        "env",
+        "host",
+        "name",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-grafana-fetch",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "tagPrefix=&limit=5000&local=1",
+      "status": 200
+    },
+    {
+      "body": [
+        "host"
+      ],
+      "content_type": "application/json",
+      "id": "tags-prefix-host",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "tagPrefix=ho",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "tags-prefix-no-match",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "tagPrefix=zzz",
+      "status": 200
+    },
+    {
+      "body": [
+        "device"
+      ],
+      "content_type": "application/json",
+      "id": "tags-limit-1",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "limit=1",
+      "status": 200
+    },
+    {
+      "body": [
+        "device",
+        "env"
+      ],
+      "content_type": "application/json",
+      "id": "tags-limit-2",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "limit=2",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "tags-limit-0",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "limit=0",
+      "status": 200
+    },
+    {
+      "body": [
+        "host",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-single",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu",
+      "status": 200
+    },
+    {
+      "body": [
+        "host",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-array",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr%5B%5D=name%3Dgold.tagged.cpu",
+      "status": 200
+    },
+    {
+      "body": [
+        "host"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-multiple",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu&expr=region%3Dus",
+      "status": 200
+    },
+    {
+      "body": [
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-array-multiple",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr%5B%5D=name%3Dgold.tagged.cpu&expr%5B%5D=host%3Dweb1",
+      "status": 200
+    },
+    {
+      "body": [
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-inequality",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu&expr=host%21%3Dweb1",
+      "status": 200
+    },
+    {
+      "body": [
+        "env",
+        "host",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-regex",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3D~gold%5C.tagged%5C.%28cpu%7Cmem%29",
+      "status": 200
+    },
+    {
+      "body": [
+        "device",
+        "env",
+        "name",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-host-regex",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=host%3D~web%5B12%5D",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "tags-expr-no-match",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.missing",
+      "status": 200
+    },
+    {
+      "body": [
+        "host"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-prefix-filter",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu&tagPrefix=hos",
+      "status": 200
+    },
+    {
+      "body": [
+        "env",
+        "name",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-exclude-searched",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=host%3Dweb1",
+      "status": 200
+    },
+    {
+      "body": [
+        "host",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-precedence",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu&expr%5B%5D=region%3Deu",
+      "status": 200
+    },
+    {
+      "body": [
+        "host"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-limit-1",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu&limit=1",
+      "status": 200
+    },
+    {
+      "body": [
+        "host",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-expr-limit-2",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3Dgold.tagged.cpu&limit=2",
+      "status": 200
+    },
+    {
+      "body": {
+        "error": "Invalid tagspec broken"
+      },
+      "content_type": "application/json",
+      "id": "tags-expr-invalid",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=broken",
+      "status": 400
+    },
+    {
+      "body": {
+        "error": "At least one tagspec must not match the empty string"
+      },
+      "content_type": "application/json",
+      "id": "tags-expr-all-match-empty",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=name%3D~.%2A",
+      "status": 400
+    },
+    {
+      "body": {
+        "error": "Invalid tagspec "
+      },
+      "content_type": "application/json",
+      "id": "tags-expr-empty",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "expr=",
+      "status": 400
+    },
+    {
+      "body": {
+        "error": "invalid literal for int() with base 10: 'abc'"
+      },
+      "content_type": "application/json",
+      "id": "tags-limit-invalid",
+      "method": "GET",
+      "path": "/tags/autoComplete/tags",
+      "query": "limit=abc",
+      "status": 400
+    },
+    {
+      "body": [
+        "device",
+        "env",
+        "host",
+        "name",
+        "region"
+      ],
+      "content_type": "application/json",
+      "id": "tags-post-grafana",
+      "method": "POST",
+      "path": "/tags/autoComplete/tags",
+      "query": "tagPrefix=&limit=5000&local=1",
+      "status": 200
+    },
+    {
+      "body": [
+        "eu",
+        "us"
+      ],
+      "content_type": "application/json",
+      "id": "values-region",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=region&limit=5000&local=1",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1",
+        "web2",
+        "web3",
+        "web4"
+      ],
+      "content_type": "application/json",
+      "id": "values-host-prefix",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=host&valuePrefix=web",
+      "status": 200
+    },
+    {
+      "body": [
+        "eu"
+      ],
+      "content_type": "application/json",
+      "id": "values-limit-1",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=region&limit=1",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "values-limit-0",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=region&limit=0",
+      "status": 200
+    },
+    {
+      "body": [
+        "gold.tagged.cpu",
+        "gold.tagged.disk",
+        "gold.tagged.mem"
+      ],
+      "content_type": "application/json",
+      "id": "values-name-prefix",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=name&valuePrefix=gold.tagged.",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "values-unknown-tag",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=missing",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1",
+        "web2",
+        "web3"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.tagged.cpu&tag=host&limit=5000",
+      "status": 200
+    },
+    {
+      "body": [
+        "eu",
+        "us"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr-array",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr%5B%5D=name%3Dgold.tagged.cpu&tag=region",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr-prefix",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.tagged.cpu&tag=host&valuePrefix=web1",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1",
+        "web2"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr-multiple",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.tagged.cpu&expr=region%3Dus&tag=host",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1",
+        "web2",
+        "web3",
+        "web4"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr-regex",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3D~gold%5C.tagged%5C.%28cpu%7Cmem%29&tag=host",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "values-expr-no-match",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.missing&tag=host",
+      "status": 200
+    },
+    {
+      "body": [
+        "gold.tagged.cpu",
+        "gold.tagged.disk",
+        "gold.tagged.mem"
+      ],
+      "content_type": "application/json",
+      "id": "values-name-expr",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=region%3Dus&tag=name",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr-limit-1",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.tagged.cpu&tag=host&limit=1",
+      "status": 200
+    },
+    {
+      "body": [
+        "web1",
+        "web2",
+        "web3",
+        "web4"
+      ],
+      "content_type": "application/json",
+      "id": "values-expr-all-match-empty",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3D~.%2A&tag=host",
+      "status": 200
+    },
+    {
+      "body": [],
+      "content_type": "application/json",
+      "id": "values-expr-unknown-tag",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.tagged.cpu&tag=missing",
+      "status": 200
+    },
+    {
+      "body": {
+        "error": "no tag specified"
+      },
+      "content_type": "application/json",
+      "id": "values-missing-tag",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "",
+      "status": 400
+    },
+    {
+      "body": {
+        "error": "no tag specified"
+      },
+      "content_type": "application/json",
+      "id": "values-empty-tag",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=",
+      "status": 400
+    },
+    {
+      "body": {
+        "error": "Invalid tagspec broken"
+      },
+      "content_type": "application/json",
+      "id": "values-invalid-tagspec",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=broken&tag=host",
+      "status": 400
+    },
+    {
+      "body": {
+        "error": "invalid literal for int() with base 10: 'xyz'"
+      },
+      "content_type": "application/json",
+      "id": "values-limit-invalid",
+      "method": "GET",
+      "path": "/tags/autoComplete/values",
+      "query": "tag=host&limit=xyz",
+      "status": 400
+    },
+    {
+      "body": [
+        "web1",
+        "web2",
+        "web3"
+      ],
+      "content_type": "application/json",
+      "id": "values-post",
+      "method": "POST",
+      "path": "/tags/autoComplete/values",
+      "query": "expr=name%3Dgold.tagged.cpu&tag=host&limit=5000",
+      "status": 200
+    }
+  ],
+  "oracle": "graphite-web 1.1.10",
+  "oracle_commit": "6d5d845303eba9d1a2feeec58176420543374991",
+  "seed": [
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "golden.gauge.cpu"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "golden.gauge.memory"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "golden.counter.requests"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "plain.metric"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "gold.tagged.cpu;region=us;host=web1"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "gold.tagged.cpu;region=us;host=web2"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "gold.tagged.cpu;region=eu;host=web3"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "gold.tagged.mem;region=us;host=web1;env=prod"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "gold.tagged.mem;region=eu;host=web4;env=staging"
+    },
+    {
+      "max_ts": 1700000160,
+      "min_ts": 1700000040,
+      "name": "gold.tagged.disk;region=us;host=web2;device=sda"
+    }
+  ]
+}

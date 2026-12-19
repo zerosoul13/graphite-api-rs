@@ -8,6 +8,10 @@
 //!   graphite-api 1.1.3 parity plus the msgpack `RemoteFinder` extension)
 //! - `GET /metrics/expand` — expanded metric list (`query`, `leavesOnly`,
 //!   `groupByExpr`)
+//! - `GET /tags/autoComplete/tags` — Graphite-web tag autocomplete
+//!   (`tagPrefix`, `limit`, repeated `expr`/`expr[]`, `local`)
+//! - `GET /tags/autoComplete/values` — Graphite-web tag value autocomplete
+//!   (`tag`, `valuePrefix`, `limit`, repeated `expr`/`expr[]`, `local`)
 //! - `GET /metrics/index.json` — all metric names
 //! - `GET /metrics` — Graphite metric discovery (equivalent to `/metrics/find`)
 //! - `GET /version` — API version string
@@ -20,16 +24,18 @@
 //! shared Brownfield metrics contract requires the dedicated listener so that
 //! Graphite's own `/metrics` discovery path is never shadowed.
 //!
-//! `POST` with `application/x-www-form-urlencoded` is accepted for `/render`
-//! and `/metrics/find`, matching Graphite-web's render API.
+//! `POST` with `application/x-www-form-urlencoded` is accepted for `/render`,
+//! `/metrics/find`, and the `/tags/autoComplete/*` endpoints; other methods on
+//! the tag endpoints return `405`, matching Graphite-web.
 
 use crate::config::Config;
 use crate::functions::Evaluator;
 use crate::metrics::ApiMetrics;
 use crate::query::MetricSource;
 use crate::series::{
-    FindNode, MetricMeta, Series, align_window, find_nodes, now_unix, resolve_time,
+    FindNode, MetricCatalog, MetricMeta, Series, align_window, find_nodes, now_unix, resolve_time,
 };
+use crate::tags::{self, TagError};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -232,7 +238,14 @@ pub fn handle_request(mut request: Request, state: &AppState) {
     let route = route_name(path);
 
     let mut params = QueryParams::parse(query);
-    let reply = if method == Method::Post {
+    let tag_autocomplete = matches!(
+        path,
+        "/tags/autoComplete/tags" | "/tags/autoComplete/values"
+    );
+    let reply = if tag_autocomplete && !matches!(method, Method::Get | Method::Post | Method::Head)
+    {
+        Reply::text(405, "text/plain; charset=utf-8", "")
+    } else if method == Method::Post {
         let content_type = header_value(&request, "content-type").unwrap_or_default();
         let mut body = String::new();
         match request.as_reader().read_to_string(&mut body) {
@@ -325,6 +338,8 @@ pub fn dispatch(path: &str, params: &QueryParams, state: &AppState) -> Reply {
         ),
         "/metrics" | "/metrics/find" => handle_find(params, state),
         "/metrics/expand" => handle_expand(params, state),
+        "/tags/autoComplete/tags" => handle_auto_complete_tags(params, state),
+        "/tags/autoComplete/values" => handle_auto_complete_values(params, state),
         "/metrics/index.json" => handle_index(state),
         "/version" => Reply::text(
             200,
@@ -694,6 +709,72 @@ fn handle_expand(params: &QueryParams, state: &AppState) -> Reply {
         let results: Vec<String> = union.into_iter().collect();
         jsonify(200, &serde_json::json!({ "results": results }), params)
     }
+}
+
+fn load_catalog(state: &AppState) -> Result<MetricCatalog, Reply> {
+    let mut evaluator = Evaluator::with_profile(
+        state.source.as_ref(),
+        state.metrics.as_ref(),
+        state.config.profile,
+    );
+    match evaluator.metric_catalog() {
+        Ok(catalog) => Ok(catalog.clone()),
+        Err(error) => Err(Reply::error(503, error)),
+    }
+}
+
+/// graphite-web's tag views read `expr` first and fall back to `expr[]` only
+/// when no `expr` parameter is present.
+fn tag_autocomplete_exprs(params: &QueryParams) -> Vec<String> {
+    let expr = params.get_all("expr");
+    let selected = if expr.is_empty() {
+        params.get_all("expr[]")
+    } else {
+        expr
+    };
+    selected.into_iter().map(str::to_string).collect()
+}
+
+fn tag_autocomplete_reply(result: Result<Vec<String>, TagError>) -> Reply {
+    match result {
+        Ok(values) => encode_json(200, &values),
+        Err(error) => Reply::error(400, error.message),
+    }
+}
+
+fn handle_auto_complete_tags(params: &QueryParams, state: &AppState) -> Reply {
+    let catalog = match load_catalog(state) {
+        Ok(catalog) => catalog,
+        Err(reply) => return reply,
+    };
+    let exprs = tag_autocomplete_exprs(params);
+    let tag_prefix = params.get("tagPrefix").unwrap_or("");
+    tag_autocomplete_reply(tags::auto_complete_tags(
+        &catalog,
+        &exprs,
+        tag_prefix,
+        params.get("limit"),
+    ))
+}
+
+fn handle_auto_complete_values(params: &QueryParams, state: &AppState) -> Reply {
+    let tag = params.get("tag").unwrap_or("");
+    if tag.is_empty() {
+        return Reply::error(400, "no tag specified");
+    }
+    let catalog = match load_catalog(state) {
+        Ok(catalog) => catalog,
+        Err(reply) => return reply,
+    };
+    let exprs = tag_autocomplete_exprs(params);
+    let value_prefix = params.get("valuePrefix").unwrap_or("");
+    tag_autocomplete_reply(tags::auto_complete_values(
+        &catalog,
+        &exprs,
+        tag,
+        value_prefix,
+        params.get("limit"),
+    ))
 }
 
 fn handle_index(state: &AppState) -> Reply {
