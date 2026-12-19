@@ -34,6 +34,14 @@ section before tagging.
 
 ### Added
 
+- Oracle-parity `/metrics/find` and `/metrics/expand` discovery for the
+  graphite-api v1.1.3 (`0886b7a`) subset: `treejson` default, `completer`,
+  `nodelist`, `json`, validation error shapes, JSONP, Python `fnmatch`/brace/
+  `**` glob matching, canonical tagged leaf matching, `leavesOnly`/
+  `groupByExpr`/multi-query expansion, and the msgpack `RemoteFinder` extension.
+  Adds the pinned-oracle parity fixture (`fixtures/oracle/metrics-find-expand.json`),
+  its generator (`scripts/generate_find_expand_parity.py`), and
+  `crates/api/tests/find_expand_oracle_parity.rs`.
 - Query/render benchmark harness (`bench/loadtest.py`, `bench/bench.py`) against
   the pinned graphite-web 1.1.10 + Whisper oracle: sequential p50/p95/p99
   latency, closed-loop throughput per function, CPU per request, peak RSS, and

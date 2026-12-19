@@ -3,9 +3,10 @@
 //! This crate implements the first slice of a [`graphite-api`](https://github.com/brutasse/graphite-api)
 //! compatible HTTP surface:
 //!
-//! - `/metrics/find` and `/metrics/index.json` for metric discovery.
+//! - `/metrics/find` and `/metrics/expand` for graphite-api-compatible metric
+//!   discovery/autocomplete, plus `/metrics/index.json`.
 //! - `/render` for the starter Graphite function set.
-//! - `/metrics` for Prometheus instrumentation.
+//! - `/metrics` on the dedicated Prometheus listener for instrumentation.
 //! - `/healthz` and `/readyz` for liveness and readiness probes.
 //!
 //! ClickHouse queries are parameterized (metric names are never interpolated)

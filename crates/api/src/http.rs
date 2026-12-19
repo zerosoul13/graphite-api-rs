@@ -4,8 +4,10 @@
 //!
 //! - `GET /render` — Graphite render (`target`, `from`, `until`, `format`,
 //!   `maxDataPoints`, optional `now`)
-//! - `GET /metrics/find` — metric discovery (`query`/`q`, `format`)
-//! - `GET /metrics/expand` — expanded metric list
+//! - `GET /metrics/find` — metric discovery (`query`, `format=treejson` default;
+//!   graphite-api 1.1.3 parity plus the msgpack `RemoteFinder` extension)
+//! - `GET /metrics/expand` — expanded metric list (`query`, `leavesOnly`,
+//!   `groupByExpr`)
 //! - `GET /metrics/index.json` — all metric names
 //! - `GET /metrics` — Graphite metric discovery (equivalent to `/metrics/find`)
 //! - `GET /version` — API version string
@@ -25,9 +27,11 @@ use crate::config::Config;
 use crate::functions::Evaluator;
 use crate::metrics::ApiMetrics;
 use crate::query::MetricSource;
-use crate::series::{FindNode, Series, align_window, find_nodes, now_unix, resolve_time};
+use crate::series::{
+    FindNode, MetricMeta, Series, align_window, find_nodes, now_unix, resolve_time,
+};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -118,25 +122,11 @@ impl Reply {
 }
 
 #[derive(Serialize)]
-struct FindJsonNode {
-    path: String,
-    is_leaf: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    intervals: Vec<IntervalJson>,
-}
-
-#[derive(Serialize)]
-struct IntervalJson {
-    start: i64,
-    end: i64,
-}
-
-#[derive(Serialize)]
 struct FindMsgpackNode {
     path: String,
     is_leaf: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    intervals: Vec<[i64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intervals: Option<Vec<[i64; 2]>>,
 }
 
 #[derive(Serialize)]
@@ -346,47 +336,265 @@ pub fn dispatch(path: &str, params: &QueryParams, state: &AppState) -> Reply {
     }
 }
 
-fn handle_find(params: &QueryParams, state: &AppState) -> Reply {
-    let query = match params.get("query").or_else(|| params.get("q")) {
-        Some(query) => query,
-        None => return Reply::error(400, "missing required query parameter"),
+/// Parse an integer the way Python's `int()` does for the parameter shapes
+/// graphite-api accepts (surrounding whitespace and digit-separating `_`).
+fn parse_python_int(value: &str) -> Option<i64> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (sign, rest) = match trimmed.as_bytes()[0] {
+        b'+' => ("", &trimmed[1..]),
+        b'-' => ("-", &trimmed[1..]),
+        _ => ("", trimmed),
     };
-    let metadata = {
-        let mut evaluator = Evaluator::with_profile(
-            state.source.as_ref(),
-            state.metrics.as_ref(),
-            state.config.profile,
-        );
-        match evaluator.metric_catalog() {
-            Ok(catalog) => catalog.canonical_meta(),
-            Err(error) => return Reply::error(503, error),
+    if rest.is_empty() {
+        return None;
+    }
+    let mut digits = String::new();
+    let mut previous_underscore = false;
+    for character in rest.chars() {
+        if character == '_' {
+            if digits.is_empty() || previous_underscore {
+                return None;
+            }
+            previous_underscore = true;
+            continue;
         }
+        if !character.is_ascii_digit() {
+            return None;
+        }
+        digits.push(character);
+        previous_underscore = false;
+    }
+    if digits.is_empty() || previous_underscore {
+        return None;
+    }
+    format!("{sign}{digits}").parse::<i64>().ok()
+}
+
+/// `jsonify` equivalent from graphite-api: compact JSON, optional JSONP
+/// callback wrapper when a non-empty `jsonp` parameter is present.
+fn jsonify<T: Serialize>(status: u16, value: &T, params: &QueryParams) -> Reply {
+    match serde_json::to_string(value) {
+        Ok(body) => match params.get("jsonp").filter(|value| !value.is_empty()) {
+            Some(callback) => Reply::text(status, "text/javascript", format!("{callback}({body})")),
+            None => Reply::text(status, "application/json", body),
+        },
+        Err(error) => Reply::error(500, format!("failed to encode JSON: {error}")),
+    }
+}
+
+fn node_name(path: &str) -> &str {
+    path.rsplit('.').next().unwrap_or("")
+}
+
+fn catalog_meta(state: &AppState) -> Result<Vec<MetricMeta>, Reply> {
+    let mut evaluator = Evaluator::with_profile(
+        state.source.as_ref(),
+        state.metrics.as_ref(),
+        state.config.profile,
+    );
+    match evaluator.metric_catalog() {
+        Ok(catalog) => Ok(catalog.canonical_meta()),
+        Err(error) => Err(Reply::error(503, error)),
+    }
+}
+
+fn handle_find(params: &QueryParams, state: &AppState) -> Reply {
+    let mut errors = serde_json::Map::new();
+    let wildcards = match params.get("wildcards") {
+        None => 0,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                errors.insert("wildcards".into(), serde_json::json!("must be 0 or 1."));
+                0
+            }
+        },
     };
-    let nodes: Vec<FindNode> = find_nodes(&metadata, query);
-    let format = params.get("format").unwrap_or("json").to_ascii_lowercase();
+    let from_time = match params.get("from") {
+        None => -1,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                errors.insert(
+                    "from".into(),
+                    serde_json::json!("must be an epoch timestamp."),
+                );
+                -1
+            }
+        },
+    };
+    let until_time = match params.get("until") {
+        None => -1,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                errors.insert(
+                    "until".into(),
+                    serde_json::json!("must be an epoch timestamp."),
+                );
+                -1
+            }
+        },
+    };
+    let position = match params.get("position") {
+        None => -1,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                errors.insert("position".into(), serde_json::json!("must be an integer,"));
+                -1
+            }
+        },
+    };
+    let format = params.get("format").unwrap_or("treejson").to_string();
+    let oracle_format = matches!(
+        format.as_str(),
+        "treejson" | "completer" | "nodelist" | "json"
+    );
+    // `msgpack` is an additive extension consumed by graphite-web's
+    // RemoteFinder (`CLUSTER_SERVERS = ["...?format=msgpack"]`); it is not in
+    // graphite-api 1.1.3's accepted format list.
+    let format_supported = oracle_format || format == "msgpack";
+    if !format_supported {
+        errors.insert(
+            "format".into(),
+            serde_json::json!(format!("unrecognized format: \"{format}\".")),
+        );
+    }
+    let query = params.get("query");
+    if query.is_none() {
+        errors.insert(
+            "query".into(),
+            serde_json::json!("this parameter is required."),
+        );
+    }
+    if !errors.is_empty() {
+        return jsonify(400, &serde_json::json!({ "errors": errors }), params);
+    }
+    // graphite-api validates `from`/`until` but its Whisper finder does not
+    // filter nodes by them (intervals carry the time range instead).
+    let _ = (from_time, until_time);
+    let query = query.unwrap_or("");
+    let metadata = match catalog_meta(state) {
+        Ok(metadata) => metadata,
+        Err(reply) => return reply,
+    };
+    let mut matches: Vec<FindNode> = find_nodes(&metadata, query);
+    matches.sort_by(|left, right| node_name(&left.path).cmp(node_name(&right.path)));
+    let base_path = if query.contains('.') {
+        format!(
+            "{}.",
+            query.rsplit_once('.').map(|(head, _)| head).unwrap_or("")
+        )
+    } else {
+        String::new()
+    };
+    let wildcards_enabled = wildcards != 0;
     match format.as_str() {
+        "treejson" => {
+            let mut results: Vec<serde_json::Value> = Vec::new();
+            if matches.len() > 1 && wildcards_enabled {
+                let has_branch = matches.iter().any(|node| !node.is_leaf);
+                results.push(json_tree_node("*", &format!("{base_path}*"), !has_branch));
+            }
+            let mut found: BTreeSet<String> = BTreeSet::new();
+            let mut branches = Vec::new();
+            let mut leaves = Vec::new();
+            for node in &matches {
+                let name = node_name(&node.path);
+                if !found.insert(name.to_string()) {
+                    continue;
+                }
+                let entry = json_tree_node(name, &format!("{base_path}{name}"), node.is_leaf);
+                if node.is_leaf {
+                    leaves.push(entry);
+                } else {
+                    branches.push(entry);
+                }
+            }
+            results.extend(branches);
+            results.extend(leaves);
+            // graphite-api's treejson path bypasses jsonify (and ignores jsonp).
+            encode_json(200, &results)
+        }
+        "completer" => {
+            let mut results: Vec<serde_json::Value> = Vec::new();
+            for node in &matches {
+                let name = node_name(&node.path);
+                let path = if node.is_leaf {
+                    node.path.clone()
+                } else {
+                    format!("{}.", node.path)
+                };
+                results.push(serde_json::json!({
+                    "path": path,
+                    "name": name,
+                    "is_leaf": if node.is_leaf { 1 } else { 0 },
+                }));
+            }
+            if results.len() > 1 && wildcards_enabled {
+                results.push(serde_json::json!({ "name": "*" }));
+            }
+            jsonify(200, &serde_json::json!({ "metrics": results }), params)
+        }
+        "nodelist" => {
+            let mut found: BTreeSet<String> = BTreeSet::new();
+            for node in &matches {
+                let parts: Vec<&str> = node.path.split('.').collect();
+                let length = parts.len() as i64;
+                let index = if position < 0 {
+                    length + position
+                } else {
+                    position
+                };
+                if index < 0 || index >= length {
+                    return Reply::text(
+                        500,
+                        "text/plain; charset=utf-8",
+                        format!("index out of range: position {position}"),
+                    );
+                }
+                found.insert(parts[index as usize].to_string());
+            }
+            jsonify(200, &serde_json::json!({ "nodes": found }), params)
+        }
         "json" => {
-            let payload: Vec<FindJsonNode> = nodes
-                .into_iter()
-                .map(|node| FindJsonNode {
-                    path: node.path,
-                    is_leaf: node.is_leaf,
-                    intervals: node
-                        .intervals
-                        .into_iter()
-                        .map(|[start, end]| IntervalJson { start, end })
-                        .collect(),
+            let mut payload: Vec<serde_json::Value> = matches
+                .iter()
+                .map(|node| {
+                    let intervals: Vec<serde_json::Value> = if node.is_leaf {
+                        node.intervals
+                            .iter()
+                            .map(|[start, end]| serde_json::json!({ "start": start, "end": end }))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    serde_json::json!({
+                        "path": node.path,
+                        "is_leaf": node.is_leaf,
+                        "intervals": intervals,
+                    })
                 })
                 .collect();
-            encode_json(200, &payload)
+            payload.sort_by(|left, right| {
+                left["path"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(right["path"].as_str().unwrap_or(""))
+            });
+            jsonify(200, &payload, params)
         }
         "msgpack" => {
-            let payload: Vec<FindMsgpackNode> = nodes
-                .into_iter()
+            let payload: Vec<FindMsgpackNode> = matches
+                .iter()
                 .map(|node| FindMsgpackNode {
-                    path: node.path,
+                    path: node.path.clone(),
                     is_leaf: node.is_leaf,
-                    intervals: node.intervals,
+                    intervals: node.is_leaf.then(|| node.intervals.clone()),
                 })
                 .collect();
             match rmp_serde::to_vec_named(&payload) {
@@ -394,38 +602,98 @@ fn handle_find(params: &QueryParams, state: &AppState) -> Reply {
                 Err(error) => Reply::error(500, format!("failed to encode msgpack: {error}")),
             }
         }
-        other => Reply::error(
-            400,
-            format!("unsupported find format `{other}`; supported: json, msgpack"),
-        ),
+        _ => unreachable!("validated find format"),
+    }
+}
+
+fn json_tree_node(text: &str, id: &str, is_leaf: bool) -> serde_json::Value {
+    if is_leaf {
+        serde_json::json!({
+            "text": text,
+            "id": id,
+            "allowChildren": 0,
+            "expandable": 0,
+            "leaf": 1,
+        })
+    } else {
+        serde_json::json!({
+            "text": text,
+            "id": id,
+            "allowChildren": 1,
+            "expandable": 1,
+            "leaf": 0,
+        })
     }
 }
 
 fn handle_expand(params: &QueryParams, state: &AppState) -> Reply {
+    let mut errors = serde_json::Map::new();
+    let group_by_expr = match params.get("groupByExpr") {
+        None => 0,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                errors.insert("groupByExpr".into(), serde_json::json!("must be 0 or 1."));
+                0
+            }
+        },
+    };
+    let leaves_only = match params.get("leavesOnly") {
+        None => 0,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                errors.insert("leavesOnly".into(), serde_json::json!("must be 0 or 1."));
+                0
+            }
+        },
+    };
     let queries = params.get_all("query");
     if queries.is_empty() {
-        return Reply::error(400, "missing required query parameter");
-    }
-    let metadata = {
-        let mut evaluator = Evaluator::with_profile(
-            state.source.as_ref(),
-            state.metrics.as_ref(),
-            state.config.profile,
+        errors.insert(
+            "query".into(),
+            serde_json::json!("this parameter is required."),
         );
-        match evaluator.metric_catalog() {
-            Ok(catalog) => catalog.canonical_meta(),
-            Err(error) => return Reply::error(503, error),
-        }
+    }
+    if !errors.is_empty() {
+        return jsonify(400, &serde_json::json!({ "errors": errors }), params);
+    }
+    let metadata = match catalog_meta(state) {
+        Ok(metadata) => metadata,
+        Err(reply) => return reply,
     };
-    let mut results: Vec<String> = Vec::new();
-    for query in queries {
+    let mut query_order: Vec<String> = Vec::new();
+    let mut grouped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for query in &queries {
+        if !grouped.contains_key(*query) {
+            query_order.push((*query).to_string());
+        }
+        let entry = grouped.entry((*query).to_string()).or_default();
         for node in find_nodes(&metadata, query) {
-            if node.is_leaf {
-                results.push(node.path);
+            if node.is_leaf || leaves_only == 0 {
+                entry.insert(node.path);
             }
         }
     }
-    encode_json(200, &serde_json::json!({ "results": results }))
+    if group_by_expr != 0 {
+        let mut results = serde_json::Map::new();
+        for query in query_order {
+            let values: Vec<String> = grouped
+                .remove(&query)
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            results.insert(query, serde_json::json!(values));
+        }
+        jsonify(200, &serde_json::json!({ "results": results }), params)
+    } else {
+        let mut union: BTreeSet<String> = BTreeSet::new();
+        for values in grouped.values() {
+            union.extend(values.iter().cloned());
+        }
+        let results: Vec<String> = union.into_iter().collect();
+        jsonify(200, &serde_json::json!({ "results": results }), params)
+    }
 }
 
 fn handle_index(state: &AppState) -> Reply {
