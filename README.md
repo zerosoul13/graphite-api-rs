@@ -1,6 +1,6 @@
 # graphite-api-rs
 
-> **Status: `Partial slice`** — Oracle: `graphite-web` v`1.1.10` (`6d5d845303eba9d1a2feeec58176420543374991`). Proof last verified `2026-12-18`. Query/render/tag slice passes conformance; Lean proofs are model scope only, so implementation refinement is pending and no capability is Proven drop-in.
+> **Status: `Partial slice`** — Oracle: `graphite-web` v`1.1.10` (`6d5d845303eba9d1a2feeec58176420543374991`). Proof last verified `2026-12-19`. Query/render/tag slice passes conformance; Lean proofs are model scope only, so implementation refinement is pending and no capability is Proven drop-in.
 
 Rust port of the `graphite-api` query/render surface backed by ClickHouse, for
 the Brownfield Graphite golden-signal slice (BRO-4). The legacy `graphite-api`
