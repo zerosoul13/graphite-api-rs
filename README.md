@@ -65,6 +65,15 @@ No row in this repository is currently **Proven drop-in**.
 - `GET /metrics/expand?query=...` — expanded metric list matching the pinned
   `graphite-api` v1.1.3 oracle: repeated `query`, `leavesOnly`, `groupByExpr`,
   and `errors` JSON validation.
+- `GET`/`POST /tags/autoComplete/tags` — Graphite-web tag autocomplete used by
+  graphite-web's `RemoteFinder` (Grafana Graphite datasource tag fetch):
+  `tagPrefix`, `limit`, repeated `expr`/`expr[]`, and `local` are accepted and
+  the response is a deterministically sorted JSON string list (an empty match
+  is `[]`, never 404).
+- `GET`/`POST /tags/autoComplete/values` — Graphite-web tag value autocomplete:
+  `tag` (required; `400 {"error":"no tag specified"}` when absent), `valuePrefix`,
+  `limit`, repeated `expr`/`expr[]`, and `local`; returns a sorted JSON string
+  list.
 - `GET /metrics/index.json` — canonical metric names.
 - `GET /version` — API version string.
 - `GET /healthz`, `GET /readyz` on the Graphite port (`9112`-style Prometheus
@@ -102,7 +111,11 @@ Approved contract set (`graphite-rs-stack/docs/contract/functions.md`):
 Tag handling normalizes on read: stored metric names with `;k=v` segments are
 parsed, keys are sorted lexicographically, repeated keys keep the last value,
 malformed segments (no `key=value`) are dropped from discovery and render, and
-the JSON `tags` object includes `name` plus the canonical tags.
+the JSON `tags` object includes `name` plus the canonical tags. Tag autocomplete
+is served over the same canonical ClickHouse-backed tag data: every valid metric
+contributes its implicit `name` tag and `;k=v` tags, repeated `expr`/`expr[]`
+predicates support `=`, `!=`, `=~`, and `!=~` (start-anchored), and results are
+unique, lexicographically sorted, and limited (default 100).
 
 ### ClickHouse query safety and bounds
 
@@ -369,6 +382,7 @@ and the
 | `movingAverage` (legacy `graphite-api` override) | Yes (legacy `graphite-api` profile: one-step lag) | First null and one-step lag via `GRAPHITE_API_PROFILE=graphite-api` | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`moving_average_legacy_contract_example`, `moving_average_profile_divergence`) contract example only; conformance legacy-profile run; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | `summarize` (`DROP-FN-05`) | Yes | Epoch-aligned buckets spanning the aligned grid, including empty and trailing `null` buckets, exact spaced name | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`summarize_contract_example`, `summarize_trailing_null_bucket`, `summarize_empty_bucket`, name theorem) contract examples only; conformance [`function-summarize`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-summarize); BRO-49 adversarial summarize cases match both pinned oracles; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Tested (proof pending)** |
 | Tags / `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Yes | Canonical sorted names, last duplicate wins, invalid segment rejected, `tags` includes `name`, direct canonical query | Model scope only: [`Tags.lean`](proofs/lean/GraphiteApiProofs/Tags.lean) (concrete contract examples + general `Nat` insertion-sort proof; general String last-write-wins not formalized); integration tests; conformance [`tags-normalization`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/tags-normalization); BRO-48 adversarial corpus verifies implicit `name` tag on untagged series and function argument tags (`scale`/`offset`/`transformNull`/`derivative`/`nonNegativeDerivative`/`movingAverage`/`summarize`, `aggregatedBy`); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
+| Tag autocomplete (`/tags/autoComplete/tags`, `/tags/autoComplete/values`) | Yes (graphite-web 1.1.10 tag views/TagDB) | Tag names/values from the canonical ClickHouse metric catalog including implicit `name`; `tagPrefix`/`valuePrefix`, `limit` (default 100), repeated `expr`/`expr[]` with `=`, `!=`, `=~`, `!=~`; sorted JSON list, empty result `[]`; `tag` required for values | Oracle parity fixture [tags-autocomplete.json](fixtures/oracle/tags-autocomplete.json) generated from pinned graphite-web 1.1.10 by [generate_tags_oracle_parity.py](scripts/generate_tags_oracle_parity.py); parity tests [tags_autocomplete_oracle_parity.rs](crates/api/tests/tags_autocomplete_oracle_parity.rs); integration tests [http_integration.rs](crates/api/tests/http_integration.rs); live verification [verify_live.py](scripts/verify_live.py) (exact Grafana `RemoteFinder` request); no Lean model yet | **Tested (proof pending)** |
 | Future clipping (`DROP-TIME-03`) | Yes | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped) (with ingest rejection + API clamp); not Lean-modeled in this repo | **Tested (proof pending)** |
 | `maxDataPoints` | Yes | Step consolidation aligned to default step | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); unit + live verification (`maxDataPoints=5`) | **Out of scope** |
 | Msgpack / CSV formats | Yes | Field names and CSV escaping implemented | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); integration tests; live msgpack find | **Out of scope** |

@@ -42,6 +42,13 @@ section before tagging.
   Adds the pinned-oracle parity fixture (`fixtures/oracle/metrics-find-expand.json`),
   its generator (`scripts/generate_find_expand_parity.py`), and
   `crates/api/tests/find_expand_oracle_parity.rs`.
+- Graphite-web tag autocomplete endpoints `GET`/`POST /tags/autoComplete/tags`
+  and `/tags/autoComplete/values` over the canonical ClickHouse tag data
+  (BRO-126): `tagPrefix`/`valuePrefix`, `limit`, repeated `expr`/`expr[]`
+  predicates (`=`, `!=`, `=~`, `!=~`), sorted JSON string lists, and the exact
+  Grafana Graphite datasource tag-fetch request now returns HTTP 200 instead of
+  404. Includes a graphite-web 1.1.10 oracle parity fixture/regression test,
+  integration tests, and live verification.
 - Query/render benchmark harness (`bench/loadtest.py`, `bench/bench.py`) against
   the pinned graphite-web 1.1.10 + Whisper oracle: sequential p50/p95/p99
   latency, closed-loop throughput per function, CPU per request, peak RSS, and
