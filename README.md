@@ -1,6 +1,6 @@
 # graphite-api-rs
 
-> **Status: `Partial slice`** — Oracle: `graphite-web` v`1.1.10` (`6d5d845303eba9d1a2feeec58176420543374991`). Proof last verified `2026-12-18`. Query/render/tag slice passes conformance; Lean proofs are model scope only, so implementation refinement is pending and no capability is Proven drop-in.
+> **Status: `Partial slice`** — Oracle: `graphite-web` v`1.1.10` (`6d5d845303eba9d1a2feeec58176420543374991`). Proof last verified `2026-12-18`. Query/render/tag slice passes conformance; `DROP-TIME-03` is **Proven drop-in** with a machine-checked Lean implementation-refinement proof tied to Rust source hashes, while the remaining rows stay model-only / tested / partial.
 
 Rust port of the `graphite-api` query/render surface backed by ClickHouse, for
 the Brownfield Graphite golden-signal slice (BRO-4). The legacy `graphite-api`
@@ -9,8 +9,10 @@ by the approved drop-in contract v0.3.0
 (`graphite-rs-stack/docs/contract/drop-in.md`). The implemented query/render/tag
 surface passes every conformance signal applicable to its claimed capabilities. The
 core grid, starter function, legacy `movingAverage`, and tag contract behaviors are
-model-checked in Lean 4, but **implementation refinement — that this Rust code refines
-the Lean model — is not proved**, so no surface is **Proven drop-in**. Signals still
+model-checked in Lean 4; `DROP-TIME-03` additionally has a machine-checked
+implementation-refinement proof (`refines_DROP_TIME_03`) tying the pure
+`grid-policy` clamp/slot core to the contract model, while other surfaces remain
+model-only. Signals still
 skipped in a full stack run are owned by other components: `pickle-ingest` (ingest
 port) and `config-valid`/`config-invalid` (go-carbon config check). Items that are not
 proven or not implemented are listed explicitly in
@@ -29,7 +31,7 @@ Shared across the Brownfield component READMEs (README Proof Wall standard, BRO-
 | **Gap** | In-contract capability that is missing or mismatched; open, tracked for closure. |
 | **Out of scope** | Deliberately excluded from the drop-in claim, documented in an ADR or the drop-in contract §2. |
 
-No row in this repository is currently **Proven drop-in**.
+`DROP-TIME-03` is **Proven drop-in**; every other row remains **Tested (proof pending)**, **Partial**, or **Out of scope** (verified 2026-12-18).
 
 ## What it implements
 
@@ -335,9 +337,10 @@ fixtures).
 ## Compatibility matrix
 
 Statuses use the shared vocabulary above. Model-level Lean proofs are cited as evidence
-but never satisfy **Proven drop-in** without an implementation-refinement proof; none
-exists yet, so every row is **Tested (proof pending)**, **Partial**, or **Out of scope**.
-Every Lean citation is marked "model scope only". The per-clause proof-status table is
+but never satisfy **Proven drop-in** without an implementation-refinement proof;
+`DROP-TIME-03` clears that bar (`refines_DROP_TIME_03`), while the other rows stay
+**Tested (proof pending)**, **Partial**, or **Out of scope**. Every other Lean
+citation is marked "model scope only". The per-clause proof-status table is
 [`docs/proof-status.md`](docs/proof-status.md), checked by CI; the stack-wide
 implementation-refinement definition, plan, cost and decision are in
 [graphite-rs-stack ADR 0002](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/adr/0002-lean-implementation-refinement-proof-bar.md)
@@ -361,7 +364,7 @@ and the
 | `movingAverage` (legacy `graphite-api` override) | Yes (legacy `graphite-api` profile: one-step lag) | First null and one-step lag via `GRAPHITE_API_PROFILE=graphite-api` | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`moving_average_legacy_contract_example`, `moving_average_profile_divergence`) contract example only; conformance legacy-profile run; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
 | `summarize` (`DROP-FN-05`) | Yes | Epoch-aligned buckets spanning the aligned grid, including empty and trailing `null` buckets, exact spaced name | Model scope only: [`Functions.lean`](proofs/lean/GraphiteApiProofs/Functions.lean) (`summarize_contract_example`, `summarize_trailing_null_bucket`, `summarize_empty_bucket`, name theorem) contract examples only; conformance [`function-summarize`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/function-summarize); BRO-49 adversarial summarize cases match both pinned oracles; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Tested (proof pending)** |
 | Tags / `seriesByTag` (`DROP-TAG-01`, `DROP-TAG-02`) | Yes | Canonical sorted names, last duplicate wins, invalid segment rejected, `tags` includes `name`, direct canonical query | Model scope only: [`Tags.lean`](proofs/lean/GraphiteApiProofs/Tags.lean) (concrete contract examples + general `Nat` insertion-sort proof; general String last-write-wins not formalized); integration tests; conformance [`tags-normalization`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/tags-normalization); BRO-48 adversarial corpus verifies implicit `name` tag on untagged series and function argument tags (`scale`/`offset`/`transformNull`/`derivative`/`nonNegativeDerivative`/`movingAverage`/`summarize`, `aggregatedBy`); tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
-| Future clipping (`DROP-TIME-03`) | Yes | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped) (with ingest rejection + API clamp); not Lean-modeled in this repo | **Tested (proof pending)** |
+| Future clipping (`DROP-TIME-03`) | Yes | Render never exposes future-dated samples; future window returns `[]`; pure core in [`crates/grid-policy/src/lib.rs`](crates/grid-policy/src/lib.rs) | Implementation refinement: `refines_DROP_TIME_03` ([`Refinement/GridPolicy.lean`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/Refinement/GridPolicy.lean)) using the Charon/Aeneas-generated [RustImpl/GraphiteApiRs/GridPolicy](https://github.com/zerosoul13/graphite-rs-stack/tree/main/proofs/lean/RustImpl/GraphiteApiRs/GridPolicy) with model theorem `future_sample_not_visible`; manifest [`refinement-manifest.json`](https://github.com/zerosoul13/graphite-rs-stack/blob/main/proofs/lean/refinement-manifest.json); unit test; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped) (with ingest rejection + API clamp) | **Proven drop-in** |
 | `maxDataPoints` | Yes | Step consolidation aligned to default step | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); unit + live verification (`maxDataPoints=5`) | **Out of scope** |
 | Msgpack / CSV formats | Yes | Field names and CSV escaping implemented | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); integration tests; live msgpack find | **Out of scope** |
 | Graphite `/metrics` discovery | Yes | `query` required (`400` without), JSON/msgpack find, `/metrics/expand`, `/version` | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) (metrics/find APIs); unit/integration tests; live verification | **Out of scope** |

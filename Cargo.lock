@@ -109,6 +109,7 @@ dependencies = [
 name = "graphite-api-rs"
 version = "0.1.0"
 dependencies = [
+ "grid-policy",
  "rmp-serde",
  "serde",
  "serde_json",
@@ -116,6 +117,10 @@ dependencies = [
  "ureq",
  "url",
 ]
+
+[[package]]
+name = "grid-policy"
+version = "0.1.0"
 
 [[package]]
 name = "httpdate"

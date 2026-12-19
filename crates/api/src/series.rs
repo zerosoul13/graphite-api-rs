@@ -10,8 +10,7 @@
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Maximum number of grid points a single render may produce.
-pub const MAX_DATA_POINTS: usize = 100_000;
+pub use grid_policy::{AlignError, GridGeometry, Window, MAX_DATA_POINTS};
 
 /// Metadata row for one stored metric.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -316,29 +315,11 @@ pub fn parse_duration(expr: &str) -> Option<i64> {
     Some((number * multiplier).round() as i64)
 }
 
-/// An aligned render window.
-///
-/// `from` is the exclusive aligned lower bound; `until` is the inclusive
-/// aligned upper bound. Grid timestamps are `k * step` for `step`-aligned
-/// timestamps in `(from, until]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Window {
-    pub from: i64,
-    pub until: i64,
-    pub step: u64,
-}
-
-impl Window {
-    /// Number of grid slots in `(from, until]`.
-    pub fn slot_count(&self) -> usize {
-        if self.until <= self.from || self.step == 0 {
-            return 0;
-        }
-        ((self.until - self.from) as u64 / self.step) as usize
-    }
-}
-
 /// Align a `from`/`until` pair to the query grid and apply bounds.
+///
+/// The integer geometry and error decisions live in the translated
+/// `grid-policy` pure core (`DROP-API-02`); this wrapper preserves the
+/// HTTP-facing error strings.
 pub fn align_window(
     from: i64,
     until: i64,
@@ -346,52 +327,22 @@ pub fn align_window(
     max_data_points: Option<u64>,
     max_range_seconds: i64,
 ) -> Result<Window, String> {
-    let start = from.min(until);
-    let mut end = from.max(until);
-    let default_step = default_step_seconds.max(1);
-    if end <= start {
-        end = start + default_step as i64;
-    }
-    if end - start > max_range_seconds {
-        return Err(format!(
-            "requested range {}s exceeds MAX_RANGE_SECONDS {}s",
-            end - start,
-            max_range_seconds
-        ));
-    }
-    let mut step = default_step;
-    if let Some(max_points) = max_data_points.filter(|value| *value > 0) {
-        let needed = ((end - start) as u64).div_ceil(max_points);
-        let aligned = needed.div_ceil(step) * step;
-        step = step.max(aligned);
-    }
-    let step_i = step as i64;
-    let aligned_from = start.div_euclid(step_i) * step_i;
-    let mut aligned_until = end.div_euclid(step_i) * step_i;
-    if aligned_until <= aligned_from {
-        aligned_until = aligned_from + step_i;
-    }
-    let slots = ((aligned_until - aligned_from) as u64 / step) as usize;
-    if slots > MAX_DATA_POINTS {
-        return Err("requested range produces too many data points".into());
-    }
-    Ok(Window {
-        from: aligned_from,
-        until: aligned_until,
-        step,
+    grid_policy::align_window(
+        from,
+        until,
+        default_step_seconds,
+        max_data_points,
+        max_range_seconds,
+    )
+    .map_err(|error| match error {
+        AlignError::RangeTooLong { range, limit } => {
+            format!("requested range {range}s exceeds MAX_RANGE_SECONDS {limit}s")
+        }
+        AlignError::TooManyPoints => "requested range produces too many data points".into(),
     })
 }
 
-/// Smallest `step`-aligned timestamp greater than or equal to `ts`.
-pub fn align_up(ts: i64, step: u64) -> i64 {
-    let step_i = step as i64;
-    let floored = ts.div_euclid(step_i) * step_i;
-    if floored < ts {
-        floored + step_i
-    } else {
-        floored
-    }
-}
+pub use grid_policy::align_up;
 
 /// Result of projecting stored points onto a query grid.
 #[derive(Clone, Debug, PartialEq)]
@@ -418,26 +369,14 @@ pub fn grid_from_points(
     until: i64,
     step: u64,
 ) -> Option<GridValues> {
-    if until <= from || step == 0 {
-        return None;
-    }
-    let start = from.checked_add(step as i64)?;
-    if start > until {
-        return None;
-    }
-    let slot_count = ((until - start) as u64 / step) as usize + 1;
-    if slot_count > MAX_DATA_POINTS {
-        return None;
-    }
+    let grid = grid_policy::grid_geometry(from, until, step)?;
+    let start = grid.start;
+    let slot_count = grid.slots;
     let mut buckets: BTreeMap<i64, (f64, u32)> = BTreeMap::new();
     for (timestamp, value) in points {
-        if *timestamp <= from || *timestamp > until {
+        let Some(bucket) = grid_policy::bucket_for_point(*timestamp, from, until, step) else {
             continue;
-        }
-        let bucket = align_up(*timestamp, step);
-        if bucket < start || bucket > until {
-            continue;
-        }
+        };
         let entry = buckets.entry(bucket).or_insert((0.0, 0));
         entry.0 += *value;
         entry.1 += 1;
@@ -451,7 +390,7 @@ pub fn grid_from_points(
     }
     Some(GridValues {
         start,
-        end: start + slot_count as i64 * step as i64,
+        end: grid.end,
         step,
         values,
     })

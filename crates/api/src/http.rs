@@ -476,9 +476,7 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
     let mut until = raw_from.max(raw_until);
     // Contract DROP-TIME-03: future-dated samples must never be visible
     // through render queries, regardless of whether ingest stored them.
-    if until > reference_now {
-        until = reference_now;
-    }
+    until = grid_policy::clamp_until(until, reference_now);
     if until <= from {
         return encode_json(200, &Vec::<JsonSeries>::new());
     }
