@@ -711,14 +711,14 @@ fn handle_expand(params: &QueryParams, state: &AppState) -> Reply {
     }
 }
 
-fn load_catalog(state: &AppState) -> Result<MetricCatalog, Reply> {
+fn load_catalog(state: &AppState) -> Result<Arc<MetricCatalog>, Reply> {
     let mut evaluator = Evaluator::with_profile(
         state.source.as_ref(),
         state.metrics.as_ref(),
         state.config.profile,
     );
     match evaluator.metric_catalog() {
-        Ok(catalog) => Ok(catalog.clone()),
+        Ok(catalog) => Ok(Arc::clone(catalog)),
         Err(error) => Err(Reply::error(503, error)),
     }
 }

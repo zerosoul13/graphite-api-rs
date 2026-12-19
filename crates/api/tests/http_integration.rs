@@ -9,6 +9,7 @@ use graphite_api::config::Config;
 use graphite_api::http::{AppState, QueryParams, dispatch};
 use graphite_api::metrics::ApiMetrics;
 use graphite_api::query::ClickHouseSource;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use tiny_http::{Header, Response, Server};
@@ -261,6 +262,86 @@ fn build_state(clickhouse_url: &str) -> AppState {
     AppState::new(config, source, metrics)
 }
 
+/// Mock ClickHouse whose metadata catalog response exceeds `ureq` 2.12's
+/// 10 MiB `Response::into_string()` cap. Returns the response size so tests
+/// can assert the body really crossed the old limit.
+fn spawn_large_catalog_clickhouse(metric_count: usize) -> (String, usize, Arc<AtomicUsize>) {
+    let mut metadata = String::new();
+    for index in 0..metric_count {
+        metadata.push_str(&format!(
+            "loadtest.metric.{index:08}\t1100000000\t1100000060\n"
+        ));
+    }
+    let body_bytes = metadata.len();
+    let metadata_queries = Arc::new(AtomicUsize::new(0));
+    let metadata_queries_clone = Arc::clone(&metadata_queries);
+    let server = Server::http("127.0.0.1:0").expect("bind large-catalog mock ClickHouse");
+    let addr = server.server_addr().to_ip().expect("socket address");
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            let response_body = if body.contains("SELECT 1") {
+                "1\n".to_string()
+            } else if body.contains("GROUP BY metric") {
+                metadata_queries_clone.fetch_add(1, Ordering::SeqCst);
+                metadata.clone()
+            } else {
+                String::new()
+            };
+            let header = Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap();
+            let _ = request.respond(Response::from_string(response_body).with_header(header));
+        }
+    });
+    (format!("http://{addr}"), body_bytes, metadata_queries)
+}
+
+#[test]
+fn find_succeeds_with_metadata_response_larger_than_ureq_into_string_cap() {
+    let (url, body_bytes, metadata_queries) = spawn_large_catalog_clickhouse(240_000);
+    assert!(
+        body_bytes > 10 * 1024 * 1024,
+        "mock metadata body must exceed ureq's 10 MiB into_string cap, got {body_bytes}"
+    );
+    let state = build_state(&url);
+
+    let find = dispatch(
+        "/metrics/find",
+        &QueryParams::parse("query=loadtest&format=msgpack&from=0&until=1100000060"),
+        &state,
+    );
+    assert_eq!(
+        find.status,
+        200,
+        "large-catalog find body: {}",
+        String::from_utf8_lossy(&find.body)
+    );
+    let nodes: Vec<serde_json::Value> =
+        rmp_serde::from_slice(&find.body).expect("msgpack find response");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["path"], "loadtest");
+    assert_eq!(nodes[0]["is_leaf"], false);
+
+    // The second catalog-reading request reuses the cached large catalog, and
+    // the index endpoint still returns the full metric list.
+    let index = dispatch("/metrics/index.json", &QueryParams::default(), &state);
+    assert_eq!(
+        index.status,
+        200,
+        "large-catalog index body: {}",
+        String::from_utf8_lossy(&index.body)
+    );
+    assert!(
+        String::from_utf8_lossy(&index.body).contains("loadtest.metric.00000000"),
+        "index response missing large-catalog metric"
+    );
+    assert_eq!(
+        metadata_queries.load(Ordering::SeqCst),
+        1,
+        "large catalog metadata should be cached across requests within the TTL"
+    );
+}
+
 #[test]
 fn mock_clickhouse_round_trip_and_parameter_safety() {
     let (url, log) = spawn_mock_clickhouse();
@@ -318,6 +399,20 @@ fn mock_clickhouse_round_trip_and_parameter_safety() {
         !sql.contains("golden.gauge.cpu"),
         "metric name leaked into SQL: {sql}"
     );
+    let metadata_queries: Vec<&(String, String)> = logged
+        .iter()
+        .filter(|(_, body)| body.contains("GROUP BY metric"))
+        .collect();
+    assert!(
+        !metadata_queries.is_empty(),
+        "expected at least one metadata catalog query"
+    );
+    for (_, metadata_sql) in metadata_queries {
+        assert!(
+            !metadata_sql.contains("FINAL"),
+            "metadata min/max query must not pay for FINAL: {metadata_sql}"
+        );
+    }
     assert!(
         query_url.contains("param_m0=golden.gauge.cpu"),
         "metric name missing from query params: {query_url}"

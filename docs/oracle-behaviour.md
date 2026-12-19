@@ -146,9 +146,10 @@ Canonical names follow Graphite formatting:
    canonical tagged series both exist in ClickHouse and share a timestamp, the
    bucket average is emitted instead of last-write-wins; canonicalizing on
    ingest avoids this.
-4. **No response cache**, **no image/PNG rendering**, **no graphical
-   functions**, and **no non-starter function catalog** beyond the table in
-   the README.
+4. **No response cache** (the internal 2 s metric-catalog cache for catalogs
+   with at least 10,000 metrics caches metadata, not responses), **no
+   image/PNG rendering**, **no graphical functions**, and **no non-starter
+   function catalog** beyond the table in the README.
 5. **Storage retention** (`DROP-STO-02`) is enforced by the ingest/storage
    port at write time; the render path additionally mirrors Whisper's fetch
    bounds with `RETENTION_SECONDS` (default `86400`) so windows older than the

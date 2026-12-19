@@ -21,10 +21,11 @@ use crate::config::ApiProfile;
 use crate::metrics::ApiMetrics;
 use crate::query::MetricSource;
 use crate::series::{
-    CatalogEntry, MetricCatalog, MetricMeta, Series, Window, consolidate_into_grid,
-    grid_from_points, parse_duration, unique_path_expressions,
+    CatalogEntry, MetricCatalog, Series, Window, consolidate_into_grid, grid_from_points,
+    parse_duration, unique_path_expressions,
 };
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -46,7 +47,7 @@ pub struct Evaluator<'a> {
     source: &'a dyn MetricSource,
     metrics: &'a ApiMetrics,
     profile: ApiProfile,
-    catalog: Option<MetricCatalog>,
+    catalog: Option<Arc<MetricCatalog>>,
 }
 
 impl<'a> Evaluator<'a> {
@@ -67,10 +68,9 @@ impl<'a> Evaluator<'a> {
         }
     }
 
-    fn catalog(&mut self) -> Result<&MetricCatalog, String> {
+    fn catalog(&mut self) -> Result<&Arc<MetricCatalog>, String> {
         if self.catalog.is_none() {
-            let metadata: Vec<MetricMeta> = self.source.metric_meta()?;
-            self.catalog = Some(MetricCatalog::from_metadata(&metadata));
+            self.catalog = Some(self.source.metric_catalog()?);
         }
         Ok(self.catalog.as_ref().expect("catalog loaded"))
     }
@@ -78,12 +78,12 @@ impl<'a> Evaluator<'a> {
     /// Evaluate one Graphite `target` over `window`.
     pub fn evaluate(&mut self, target: &str, window: Window) -> Result<Vec<Series>, String> {
         let expr = parse_target(target)?;
-        let catalog = self.catalog()?.clone();
+        let catalog = Arc::clone(self.catalog()?);
         let mut context = EvalContext {
             source: self.source,
             metrics: self.metrics,
             profile: self.profile,
-            catalog: &catalog,
+            catalog: catalog.as_ref(),
             from: window.from,
             until: window.until,
             step: window.step,
@@ -97,7 +97,7 @@ impl<'a> Evaluator<'a> {
     }
 
     /// Canonical metric catalog for discovery endpoints.
-    pub fn metric_catalog(&mut self) -> Result<&MetricCatalog, String> {
+    pub fn metric_catalog(&mut self) -> Result<&Arc<MetricCatalog>, String> {
         self.catalog()
     }
 }
@@ -1366,6 +1366,7 @@ pub fn format_number(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::query::PointRow;
+    use crate::series::MetricMeta;
     use serde_json::Value as JsonValue;
 
     const BASE: i64 = 1_700_000_040;

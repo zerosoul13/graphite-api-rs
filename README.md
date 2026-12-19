@@ -124,7 +124,19 @@ unique, lexicographically sorted, and limited (default 100).
   `param_mN` query parameters.
 - Database and table names are validated as simple SQL identifiers before use
   as backtick-quoted identifiers.
-- Reads use `FINAL` for `ReplacingMergeTree` duplicate collapse.
+- Point-value reads use `FINAL` for `ReplacingMergeTree` duplicate collapse.
+  The metadata catalog query omits `FINAL`: `min`/`max` of `timestamp` are
+  invariant under duplicate collapse because duplicates share the
+  `(metric, timestamp)` ordering key, so `GROUP BY metric` returns identical
+  bounds without a full-table merge scan.
+- ClickHouse HTTP response bodies are read through `Response::into_reader`
+  rather than `Response::into_string()`, which caps bodies at 10 MiB and
+  failed with `failed to read ClickHouse response: response too big for
+  into_string` on large metric catalogs (BRO-192).
+- The canonical metric catalog is cached for up to 2 s (mirroring graphite-web
+  `FIND_CACHE_DURATION = 2`) once it holds at least 10,000 metrics; smaller
+  catalogs are queried on every request so read-after-write visibility stays
+  immediate.
 - Requests are bounded by `MAX_RANGE_SECONDS` (default 31 days) and a
   100,000 grid-point cap; non-finite values are rejected.
 - Integration tests assert the generated SQL contains placeholders, contains
@@ -155,7 +167,8 @@ Methods normalize to `GET`, `POST`, `HEAD`, `OPTIONS`, `other`. Starter
 functions (the contract set plus stack golden fixtures) and `other` are
 initialized to zero; unknown function names collapse to `other`. Histograms use
 the shared buckets `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0,
-10.0` plus `+Inf`. There is no response cache, so no cache metrics are exported.
+10.0` plus `+Inf`. There is no render response cache, and the internal
+large-catalog metadata cache exports no cache metrics.
 
 ## Configuration
 

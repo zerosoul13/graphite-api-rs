@@ -10,6 +10,24 @@ section before tagging.
 
 ### Fixed
 
+- Catalog-reading endpoints no longer return HTTP 503 when the ClickHouse
+  metric catalog response exceeds 10 MiB (BRO-192): `/metrics/find`,
+  `/metrics/expand`, `/metrics/index.json`, tag autocomplete, and `/render`
+  previously failed with `failed to read ClickHouse response: response too big
+  for into_string` because `ClickHouseSource::execute()` called `ureq` 2.12
+  `Response::into_string()` (10,485,760-byte `INTO_STRING_LIMIT`) while
+  `/readyz` stayed 200. Responses are now streamed via `into_reader()`, the
+  metadata min/max query drops the unnecessary `FINAL` (bounds are invariant
+  under `ReplacingMergeTree` duplicate collapse; point reads keep `FINAL`), and
+  catalogs with at least 10,000 metrics are cached for up to 2 s (matching
+  graphite-web `FIND_CACHE_DURATION`); smaller catalogs stay uncached for
+  immediate read-after-write visibility. Added a >10 MiB mock-catalog
+  regression test, catalog cache/SQL-shape tests, and a duplicate-row catalog
+  test. Locally reproduced the exact 503 at 300,000 distinct metrics (metadata
+  response 13,800,000 bytes) and verified `/metrics/find` (json, treejson,
+  msgpack), `/metrics/expand`, `/metrics/index.json`, and `/render` return 200,
+  with `/readyz` 200 and the live verification suite passing. No proof or
+  capability claim changed.
 - `/readyz` no longer reports false-green when ClickHouse is reachable but the
   configured `CLICKHOUSE_DATABASE.CLICKHOUSE_TABLE` is missing, renamed, or
   unreadable (BRO-55 / DEF-002). `ClickHouseSource::ping` still checks `SELECT 1`

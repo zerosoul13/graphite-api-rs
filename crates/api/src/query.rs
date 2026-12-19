@@ -6,10 +6,29 @@
 
 use crate::config::{Config, valid_identifier};
 use crate::metrics::ApiMetrics;
-use crate::series::MetricMeta;
-use std::sync::Arc;
+use crate::series::{MetricCatalog, MetricMeta};
+use std::io::Read;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use url::Url;
+
+/// Freshness window for the cached metric catalog. Mirrors graphite-web's
+/// `FIND_CACHE_DURATION = 2` seconds (`deploy/graphite/local_settings.py`) so
+/// discovery and wildcard expansion observe newly ingested metrics on the same
+/// bound the front end already uses, while repeated requests do not rebuild a
+/// large catalog from ClickHouse every time.
+const CATALOG_CACHE_TTL: Duration = Duration::from_secs(2);
+
+/// Minimum catalog size before the TTL cache is used. Small catalogs (the demo
+/// golden fixtures, conformance/benchmark datasets) stay uncached so
+/// read-after-write visibility is immediate and existing paths are unchanged;
+/// only large load-test catalogs pay the 2 s freshness window.
+const CATALOG_CACHE_MIN_ENTRIES: usize = 10_000;
+
+struct CachedCatalog {
+    catalog: Arc<MetricCatalog>,
+    fetched_at: Instant,
+}
 
 /// One raw point row returned by ClickHouse.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +42,15 @@ pub struct PointRow {
 /// [`ClickHouseSource`] exist primarily for tests.
 pub trait MetricSource: Send + Sync {
     fn metric_meta(&self) -> Result<Vec<MetricMeta>, String>;
+
+    /// Canonical metric catalog for discovery and target resolution.
+    /// `ClickHouseSource` overrides this with a short-lived cache; test sources
+    /// use the uncached default built from [`MetricSource::metric_meta`].
+    fn metric_catalog(&self) -> Result<Arc<MetricCatalog>, String> {
+        let metadata = self.metric_meta()?;
+        Ok(Arc::new(MetricCatalog::from_metadata(&metadata)))
+    }
+
     fn fetch_points(&self, names: &[String], start: i64, end: i64)
     -> Result<Vec<PointRow>, String>;
 
@@ -39,6 +67,9 @@ pub struct ClickHouseSource {
     config: Config,
     metrics: Arc<ApiMetrics>,
     agent: ureq::Agent,
+    catalog_cache: Mutex<Option<CachedCatalog>>,
+    catalog_cache_ttl: Duration,
+    catalog_cache_min_entries: usize,
 }
 
 impl ClickHouseSource {
@@ -51,6 +82,9 @@ impl ClickHouseSource {
             config,
             metrics,
             agent,
+            catalog_cache: Mutex::new(None),
+            catalog_cache_ttl: CATALOG_CACHE_TTL,
+            catalog_cache_min_entries: CATALOG_CACHE_MIN_ENTRIES,
         }
     }
 
@@ -71,11 +105,9 @@ impl ClickHouseSource {
             .set("Content-Type", "text/plain; charset=utf-8")
             .send_string(sql);
         match response {
-            Ok(response) => response
-                .into_string()
-                .map_err(|error| format!("failed to read ClickHouse response: {error}")),
+            Ok(response) => read_response_body(response),
             Err(ureq::Error::Status(status, response)) => {
-                let body = response.into_string().unwrap_or_default();
+                let body = read_response_body(response).unwrap_or_default();
                 Err(format!("ClickHouse HTTP {status}: {}", body.trim()))
             }
             Err(error) => Err(format!("ClickHouse request failed: {error}")),
@@ -112,9 +144,13 @@ impl ClickHouseSource {
     }
 
     fn query_metric_meta(&self) -> Result<Vec<MetricMeta>, String> {
+        // `min`/`max` of `timestamp` are invariant under ReplacingMergeTree
+        // duplicate collapse: every duplicate shares `(metric, timestamp)`
+        // (the table's ORDER BY key), so `GROUP BY metric` gives identical
+        // bounds without the full-table merge scan `FINAL` performs.
         let sql = format!(
             "SELECT metric, toUnixTimestamp(min(timestamp)), toUnixTimestamp(max(timestamp)) \
-             FROM {} FINAL WHERE metric != '' GROUP BY metric ORDER BY metric \
+             FROM {} WHERE metric != '' GROUP BY metric ORDER BY metric \
              FORMAT TabSeparatedRaw",
             self.config.table_ref()
         );
@@ -144,6 +180,25 @@ impl ClickHouseSource {
 impl MetricSource for ClickHouseSource {
     fn metric_meta(&self) -> Result<Vec<MetricMeta>, String> {
         self.query_metric_meta()
+    }
+
+    fn metric_catalog(&self) -> Result<Arc<MetricCatalog>, String> {
+        if let Ok(guard) = self.catalog_cache.lock()
+            && let Some(cached) = guard.as_ref()
+            && cached.fetched_at.elapsed() < self.catalog_cache_ttl
+        {
+            return Ok(Arc::clone(&cached.catalog));
+        }
+        let metadata = self.query_metric_meta()?;
+        let cacheable = metadata.len() >= self.catalog_cache_min_entries;
+        let catalog = Arc::new(MetricCatalog::from_metadata(&metadata));
+        if cacheable && let Ok(mut guard) = self.catalog_cache.lock() {
+            *guard = Some(CachedCatalog {
+                catalog: Arc::clone(&catalog),
+                fetched_at: Instant::now(),
+            });
+        }
+        Ok(catalog)
     }
 
     fn ping(&self) -> bool {
@@ -202,6 +257,19 @@ impl MetricSource for ClickHouseSource {
             }
         }
     }
+}
+
+/// Read a ClickHouse HTTP response body without `ureq::Response::into_string`'s
+/// 10 MiB cap. The metadata catalog legitimately exceeds that once the table
+/// holds hundreds of thousands of distinct metrics; the old helper failed with
+/// `response too big for into_string`.
+fn read_response_body(response: ureq::Response) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    response
+        .into_reader()
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("failed to read ClickHouse response: {error}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn parse_metric_meta(body: &str) -> Result<Vec<MetricMeta>, String> {
@@ -269,6 +337,37 @@ fn parse_points(body: &str) -> Result<Vec<PointRow>, String> {
 mod tests {
     use super::*;
     use crate::config::ApiProfile;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use tiny_http::{Header, Response, Server};
+
+    fn spawn_metadata_server(
+        metadata: &'static str,
+        hits: Arc<AtomicUsize>,
+        captured: Arc<Mutex<Vec<String>>>,
+    ) -> String {
+        let server = Server::http("127.0.0.1:0").expect("bind mock ClickHouse");
+        let addr = server.server_addr().to_ip().expect("socket address");
+        thread::spawn(move || {
+            for mut request in server.incoming_requests() {
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                captured.lock().unwrap().push(body.clone());
+                let response_body = if body.contains("GROUP BY metric") {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    metadata.to_string()
+                } else if body.contains("SELECT 1") {
+                    "1\n".to_string()
+                } else {
+                    String::new()
+                };
+                let header =
+                    Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap();
+                let _ = request.respond(Response::from_string(response_body).with_header(header));
+            }
+        });
+        format!("http://{addr}")
+    }
 
     fn test_config(database: &str, table: &str) -> Config {
         Config {
@@ -339,5 +438,84 @@ mod tests {
         assert!(points[1].value.is_nan());
         assert_eq!(points[2].value, f64::INFINITY);
         assert_eq!(points[3].value, f64::NEG_INFINITY);
+    }
+
+    #[test]
+    fn catalog_cache_reuses_metadata_within_ttl_and_refreshes_after_expiry() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_metadata_server("dup.metric\t100\t200\n", Arc::clone(&hits), captured);
+        let mut config = test_config("graphite", "metrics");
+        config.clickhouse_url = url;
+        let mut source = ClickHouseSource::new(config, Arc::new(ApiMetrics::new()));
+        source.catalog_cache_ttl = Duration::from_millis(50);
+        source.catalog_cache_min_entries = 1;
+
+        let first = source.metric_catalog().expect("first catalog");
+        let second = source.metric_catalog().expect("cached catalog");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        thread::sleep(Duration::from_millis(80));
+        let refreshed = source.metric_catalog().expect("refreshed catalog");
+        assert!(!Arc::ptr_eq(&first, &refreshed));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert!(refreshed.entries.contains_key("dup.metric"));
+    }
+
+    #[test]
+    fn catalog_cache_is_bypassed_below_entry_threshold() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_metadata_server("dup.metric\t100\t200\n", Arc::clone(&hits), captured);
+        let mut config = test_config("graphite", "metrics");
+        config.clickhouse_url = url;
+        let source = ClickHouseSource::new(config, Arc::new(ApiMetrics::new()));
+        assert_eq!(source.catalog_cache_min_entries, CATALOG_CACHE_MIN_ENTRIES);
+        let first = source.metric_catalog().expect("first catalog");
+        let second = source.metric_catalog().expect("second catalog");
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn metadata_query_omits_final_while_points_query_keeps_it() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_metadata_server(
+            "dup.metric\t100\t200\n",
+            Arc::clone(&hits),
+            Arc::clone(&captured),
+        );
+        let mut config = test_config("graphite", "metrics");
+        config.clickhouse_url = url;
+        let source = ClickHouseSource::new(config, Arc::new(ApiMetrics::new()));
+
+        source.metric_meta().expect("metadata query");
+        source
+            .fetch_points(&["dup.metric".into()], 0, 300)
+            .expect("points query");
+
+        let queries = captured.lock().unwrap();
+        let metadata: Vec<&String> = queries
+            .iter()
+            .filter(|body| body.contains("GROUP BY metric"))
+            .collect();
+        assert_eq!(metadata.len(), 1);
+        assert!(
+            !metadata[0].contains("FINAL"),
+            "metadata min/max query must not pay for FINAL: {}",
+            metadata[0]
+        );
+        let points: Vec<&String> = queries
+            .iter()
+            .filter(|body| body.contains("SELECT metric, toUnixTimestamp(timestamp), value"))
+            .collect();
+        assert_eq!(points.len(), 1);
+        assert!(
+            points[0].contains("FINAL"),
+            "point values must still collapse duplicates with FINAL: {}",
+            points[0]
+        );
     }
 }
