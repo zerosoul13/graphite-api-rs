@@ -195,13 +195,19 @@ jobs:
           repository: zerosoul13/graphite-rs-stack
           ref: main
           path: graphite-rs-stack
+      - name: Checkout pinned go-carbon-rs ingest
+        uses: actions/checkout@v4
+        with:
+          repository: zerosoul13/go-carbon-rs
+          ref: 15ffb0eee43cff757da46c61ef0bfd30292b1cf2
+          path: go-carbon-rs
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.95.0"
-      - name: Build Graphite API and stack interim ingest
+      - name: Build Graphite API and pinned go-carbon-rs ingest
         run: |
           cargo build --locked --release --bin graphite-api --manifest-path graphite-api-rs/Cargo.toml
-          cargo build --locked --release --bin brownfield-ingest --manifest-path graphite-rs-stack/Cargo.toml
+          cargo build --locked --release --bin go-carbon-rs --manifest-path go-carbon-rs/Cargo.toml
       - name: Create ClickHouse schema and start local services
         env:
           CLICKHOUSE_URL: http://127.0.0.1:8123
@@ -213,9 +219,77 @@ jobs:
           curl -fsS -H "X-ClickHouse-User: $CLICKHOUSE_USER" \
             -H "X-ClickHouse-Key: $CLICKHOUSE_PASSWORD" "$CLICKHOUSE_URL/" \
             --data-binary "CREATE TABLE IF NOT EXISTS graphite.metrics (metric String, value Float64, timestamp DateTime('UTC'), received_at DateTime64(3, 'UTC') DEFAULT now64(3)) ENGINE = ReplacingMergeTree(received_at) PARTITION BY toYYYYMM(timestamp) ORDER BY (metric, timestamp) TTL toDateTime(timestamp) + INTERVAL 30 DAY DELETE SETTINGS ttl_only_drop_parts = 1"
-          CARBON_ADDR=127.0.0.1:2003 UDP_ADDR=127.0.0.1:2003 HTTP_ADDR=127.0.0.1:9100 \
-            RETENTION_SECONDS=86400 FUTURE_SKEW_SECONDS=300 \
-            ./graphite-rs-stack/target/release/brownfield-ingest &
+          mkdir -p /tmp/go-carbon-rs
+          cat > /tmp/go-carbon-rs/go-carbon.conf <<'TOML'
+          [common]
+          metric-endpoint = ""
+          max-cpu = 1
+
+          [whisper]
+          data-dir = "/tmp/go-carbon-rs/whisper"
+          schemas-file = "${{ github.workspace }}/graphite-rs-stack/deploy/go-carbon/storage-schemas.conf"
+          aggregation-file = "${{ github.workspace }}/graphite-rs-stack/deploy/go-carbon/storage-aggregation.conf"
+          workers = 1
+          enabled = true
+
+          [cache]
+          max-size = 1000000
+          write-strategy = "max"
+
+          [tcp]
+          listen = "127.0.0.1:2003"
+          enabled = true
+
+          [udp]
+          listen = "127.0.0.1:0"
+          enabled = false
+
+          [pickle]
+          listen = "127.0.0.1:0"
+          enabled = false
+
+          [carbonlink]
+          enabled = false
+
+          [grpc]
+          enabled = false
+
+          [tags]
+          enabled = true
+          local-dir = "/tmp/go-carbon-rs/tagging"
+
+          [carbonserver]
+          enabled = false
+
+          [dump]
+          enabled = false
+
+          [pprof]
+          enabled = false
+
+          [prometheus]
+          enabled = true
+          endpoint = "/metrics"
+          listen = "127.0.0.1:9100"
+
+          [clickhouse]
+          url = "http://127.0.0.1:8123"
+          database = "graphite"
+          table = "metrics"
+          batch-size = 500
+          flush-interval = "500ms"
+          timeout = "10s"
+          connect-retries = 30
+          connect-retry-interval = "1s"
+          ttl = "0s"
+          auto-migrate = true
+
+          [[logging]]
+          file = "stdout"
+          level = "error"
+          encoding = "console"
+          TOML
+          ./go-carbon-rs/target/release/go-carbon-rs -config /tmp/go-carbon-rs/go-carbon.conf &
           HTTP_ADDR=127.0.0.1:8080 PROMETHEUS_ADDR=127.0.0.1:9112 \
             ./graphite-api-rs/target/release/graphite-api &
           ready=0
@@ -243,7 +317,7 @@ jobs:
           target = {
               "schema": 1,
               "name": "graphite-api-rs-ci",
-              "description": "graphite-api-rs CI: local API + stack interim ingest + ClickHouse",
+              "description": "graphite-api-rs CI: local API + pinned go-carbon-rs ingest + ClickHouse",
               "profile": "graphite-web",
               "oracles": {"expected": "reference-graphite", "clickhouse": "26.3.78.119"},
               "capabilities": ["ingest.plaintext", "render", "tags", "storage"],
