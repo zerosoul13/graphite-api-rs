@@ -55,6 +55,15 @@ section before tagging.
 
 ### Changed
 
+- Re-pin `/metrics/find` and `/metrics/expand` oracle parity provenance to the
+  canonical graphite-api v1.1.3 tag (`00a0e5b`, BRO-236), replacing the stale
+  master (`0886b7a`) fixture. Regenerated the 62-case fixture against v1.1.3 and
+  aligned discovery behavior with 1.1.3: `position` is ignored for its formats,
+  empty path components match nothing, `**` is a single-component fnmatch
+  wildcard rather than cross-segment recursion, and brace expansion is 1.1.3's
+  single-pass `{a,b}` form. Additive extensions (`json`, `nodelist`, `msgpack`)
+  remain supported and are tested separately from the 1.1.3 oracle fixture.
+  Lean refinement proofs remain pending.
 - Align the render grid with pinned Graphite-web 1.1.10 and graphite-api 1.1.3
   (BRO-49, contract v0.3.0): every existing series starts at the first
   step-aligned slot strictly after `from` with leading `null`s; an existing
@@ -69,12 +78,13 @@ section before tagging.
 ### Added
 
 - Oracle-parity `/metrics/find` and `/metrics/expand` discovery for the
-  graphite-api v1.1.3 (`0886b7a`) subset: `treejson` default, `completer`,
-  `nodelist`, `json`, validation error shapes, JSONP, Python `fnmatch`/brace/
-  `**` glob matching, canonical tagged leaf matching, `leavesOnly`/
-  `groupByExpr`/multi-query expansion, and the msgpack `RemoteFinder` extension.
-  Adds the pinned-oracle parity fixture (`fixtures/oracle/metrics-find-expand.json`),
-  its generator (`scripts/generate_find_expand_parity.py`), and
+  graphite-api v1.1.3 (`00a0e5b`) subset: `treejson` default, `completer`,
+  validation error shapes, JSONP, Python per-segment `fnmatch`/single-pass brace
+  matching, canonical tagged leaf matching, `leavesOnly`/`groupByExpr`/
+  multi-query expansion, plus additive `json`, `nodelist`, and msgpack
+  `RemoteFinder` extensions. Adds the pinned-oracle parity fixture
+  (`fixtures/oracle/metrics-find-expand.json`), its generator
+  (`scripts/generate_find_expand_parity.py`), and
   `crates/api/tests/find_expand_oracle_parity.rs`.
 - Graphite-web tag autocomplete endpoints `GET`/`POST /tags/autoComplete/tags`
   and `/tags/autoComplete/values` over the canonical ClickHouse tag data

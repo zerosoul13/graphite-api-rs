@@ -2,9 +2,13 @@
 //!
 //! Replays the request -> response JSON cases in
 //! `fixtures/oracle/metrics-find-expand.json`, generated from the pinned
-//! graphite-api v1.1.3 (`0886b7adcf985a1e8bcb084f6dd1dc166a3f3dff`) oracle by
+//! graphite-api v1.1.3 (`00a0e5bae2c03b9b824b6e22341525ef7ee0a91c`) oracle by
 //! `scripts/generate_find_expand_parity.py`, against a mock ClickHouse catalog
 //! seeded with the same metric names and timestamps.
+//!
+//! The fixture covers only behavior defined by graphite-api 1.1.3 (`treejson`
+//! and `completer` formats). Additive extensions beyond 1.1.3 (`json`,
+//! `nodelist`, `msgpack`, and nodelist `position`) are covered separately below.
 
 use graphite_api::config::Config;
 use graphite_api::http::{AppState, QueryParams, dispatch};
@@ -138,7 +142,7 @@ fn metrics_find_and_expand_match_pinned_graphite_api_oracle() {
     assert_eq!(fixture["oracle"]["version"], "1.1.3");
     assert_eq!(
         fixture["oracle"]["commit"],
-        "0886b7adcf985a1e8bcb084f6dd1dc166a3f3dff"
+        "00a0e5bae2c03b9b824b6e22341525ef7ee0a91c"
     );
     let url = spawn_seeded_clickhouse(&seed);
     let state = build_state(&url);
@@ -218,5 +222,51 @@ fn msgpack_find_extension_keeps_graphite_web_shape() {
     assert_eq!(
         leaf["intervals"],
         serde_json::json!([[1_700_000_040_i64, 1_700_000_160_i64]])
+    );
+}
+
+#[test]
+fn post_v113_discovery_extensions_remain_supported() {
+    let (_, seed) = load_fixture();
+    let url = spawn_seeded_clickhouse(&seed);
+    let state = build_state(&url);
+
+    let json_params = QueryParams::parse("query=test.*&format=json");
+    let json_reply = dispatch("/metrics/find", &json_params, &state);
+    assert_eq!(json_reply.status, 200);
+    assert_eq!(json_reply.content_type, "application/json");
+    let nodes: Value = serde_json::from_slice(&json_reply.body).expect("json find response");
+    let leaf = nodes
+        .as_array()
+        .expect("json node array")
+        .iter()
+        .find(|node| node["path"] == "test.foo")
+        .expect("leaf node");
+    assert_eq!(leaf["is_leaf"], true);
+    assert_eq!(
+        leaf["intervals"],
+        serde_json::json!([{ "start": 1_700_000_040_i64, "end": 1_700_000_160_i64 }])
+    );
+
+    let nodelist_params = QueryParams::parse("query=*.*.*&format=nodelist&position=0");
+    let nodelist_reply = dispatch("/metrics/find", &nodelist_params, &state);
+    assert_eq!(nodelist_reply.status, 200);
+    let nodelist: Value =
+        serde_json::from_slice(&nodelist_reply.body).expect("nodelist find response");
+    assert_eq!(
+        nodelist["nodes"],
+        serde_json::json!(["gold", "golden", "test"])
+    );
+
+    let invalid_position = QueryParams::parse("query=test.*&format=nodelist&position=z");
+    assert_eq!(
+        dispatch("/metrics/find", &invalid_position, &state).status,
+        400
+    );
+    // 1.1.3 ignores `position` for its own formats.
+    let ignored_position = QueryParams::parse("query=test.*&format=completer&position=z");
+    assert_eq!(
+        dispatch("/metrics/find", &ignored_position, &state).status,
+        200
     );
 }

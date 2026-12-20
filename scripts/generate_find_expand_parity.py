@@ -8,10 +8,17 @@ Usage:
       --output fixtures/oracle/metrics-find-expand.json
 
 The pinned oracle checkout is brutasse/graphite-api v1.1.3
-(0886b7adcf985a1e8bcb084f6dd1dc166a3f3dff). The generator needs the oracle's
-Python dependencies (Flask, PyYAML, pytz, six, structlog, tzlocal); it installs
-empty `cairocffi`/`cairo` stub modules when cairo is unavailable so importing
-the render module works without native cairo bindings.
+(00a0e5bae2c03b9b824b6e22341525ef7ee0a91c). The generator needs the oracle's
+Python dependencies (Flask, PyYAML, pytz, six, structlog, tzlocal, pyparsing);
+it installs empty `cairocffi`/`cairo` stub modules when cairo is unavailable so
+importing the render module works without native cairo bindings.
+
+The cases exercise only the formats and parameters accepted by graphite-api
+1.1.3: `/metrics/find` accepts `treejson` and `completer`, and `/metrics/expand`
+accepts repeated `query`, `leavesOnly`, and `groupByExpr`. Post-1.1.3 additions
+(`nodelist`, `json`, `position` validation, and the `msgpack` RemoteFinder
+extension) are additive extensions tested in Rust rather than asserted as
+1.1.3 oracle behavior.
 
 Deterministic intervals: graphite-api's Whisper finder derives leaf intervals
 from wall-clock time and file mtime. To make `format=json` responses
@@ -34,7 +41,7 @@ import urllib.parse
 from pathlib import Path
 
 ORACLE_VERSION = "1.1.3"
-ORACLE_COMMIT = "0886b7adcf985a1e8bcb084f6dd1dc166a3f3dff"
+ORACLE_COMMIT = "00a0e5bae2c03b9b824b6e22341525ef7ee0a91c"
 BASE = 1_700_000_040
 MAX_TS = BASE + 60
 FINDER_NOW = MAX_TS + 60
@@ -99,14 +106,14 @@ def cases() -> list[tuple[str, str, list[tuple[str, str]]]]:
             [("query", "golden.gauge.*"), ("format", "completer"), ("wildcards", "1")],
         ),
         get(
-            "find-json-from-until-ignored",
+            "find-completer-from-until-ignored",
             "/metrics/find",
-            [("query", "test.*"), ("format", "json"), ("from", "0"), ("until", "100")],
+            [("query", "test.*"), ("format", "completer"), ("from", "0"), ("until", "100")],
         ),
         get(
-            "find-json-position-ignored",
+            "find-completer-position-ignored",
             "/metrics/find",
-            [("query", "test.*"), ("format", "json"), ("position", "0")],
+            [("query", "test.*"), ("format", "completer"), ("position", "0")],
         ),
         get(
             "find-treejson-root",
@@ -130,85 +137,69 @@ def cases() -> list[tuple[str, str, list[tuple[str, str]]]]:
             [("query", "test.*"), ("format", "completer"), ("wildcards", "1")],
         ),
         get(
-            "find-nodelist",
+            "find-completer-tag-wildcard",
             "/metrics/find",
-            [("query", "*.*.*"), ("format", "nodelist")],
+            [("query", "gold.tagged.*"), ("format", "completer")],
         ),
         get(
-            "find-nodelist-position",
-            "/metrics/find",
-            [("query", "*.*.*"), ("format", "nodelist"), ("position", "0")],
-        ),
-        get(
-            "find-nodelist-negative-position",
-            "/metrics/find",
-            [("query", "test.*"), ("format", "nodelist"), ("position", "-2")],
-        ),
-        get("find-json", "/metrics/find", [("query", "test.*"), ("format", "json")]),
-        get(
-            "find-json-tag-wildcard",
-            "/metrics/find",
-            [("query", "gold.tagged.*"), ("format", "json")],
-        ),
-        get(
-            "find-json-tag-exact",
+            "find-completer-tag-exact",
             "/metrics/find",
             [
                 ("query", "gold.tagged.cpu;host=web1;region=us"),
-                ("format", "json"),
+                ("format", "completer"),
             ],
         ),
         get(
-            "find-json-braces",
+            "find-completer-braces",
             "/metrics/find",
-            [("query", "golden.{gauge,counter}.*"), ("format", "json")],
+            [("query", "golden.{gauge,counter}.*"), ("format", "completer")],
         ),
         get(
-            "find-json-globstar",
+            "find-completer-globstar",
             "/metrics/find",
-            [("query", "golden.**"), ("format", "json")],
+            [("query", "golden.**"), ("format", "completer")],
         ),
         get(
-            "find-json-globstar-middle",
+            "find-completer-globstar-middle",
             "/metrics/find",
-            [("query", "golden.*.**"), ("format", "json")],
+            [("query", "golden.*.**"), ("format", "completer")],
         ),
         get(
-            "find-json-char-class",
+            "find-completer-char-class",
             "/metrics/find",
-            [("query", "t?st.[bf]*"), ("format", "json")],
+            [("query", "t?st.[bf]*"), ("format", "completer")],
         ),
         get(
-            "find-json-negated-class",
+            "find-completer-negated-class",
             "/metrics/find",
-            [("query", "test.[!b]*"), ("format", "json")],
+            [("query", "test.[!b]*"), ("format", "completer")],
         ),
         get(
-            "find-json-branch-and-leaf-same-path",
+            "find-completer-branch-and-leaf-same-path",
             "/metrics/find",
-            [("query", "dup"), ("format", "json")],
+            [("query", "dup"), ("format", "completer")],
         ),
         get(
-            "find-json-escaped-literal",
+            "find-completer-escaped-literal",
             "/metrics/find",
-            [("query", "esc.foo\\*bar"), ("format", "json")],
+            [("query", "esc.foo\\*bar"), ("format", "completer")],
         ),
         get(
-            "find-json-unescaped-glob",
+            "find-completer-unescaped-glob",
             "/metrics/find",
-            [("query", "esc.foo*bar"), ("format", "json")],
+            [("query", "esc.foo*bar"), ("format", "completer")],
         ),
         get(
-            "find-json-no-match",
+            "find-completer-no-match",
             "/metrics/find",
-            [("query", "missing.*"), ("format", "json")],
+            [("query", "missing.*"), ("format", "completer")],
         ),
         get(
-            "find-json-jsonp",
+            "find-completer-jsonp",
             "/metrics/find",
-            [("query", "test.*"), ("format", "json"), ("jsonp", "foo")],
+            [("query", "test.*"), ("format", "completer"), ("jsonp", "foo")],
         ),
-        get("find-metrics-alias", "/metrics", [("query", "test.*"), ("format", "json")]),
+        get("find-metrics-alias", "/metrics", [("query", "test.*"), ("format", "completer")]),
         get("find-q-is-not-query", "/metrics/find", [("q", "test.*")]),
         get("find-error-jsonp", "/metrics/find", [("jsonp", "foo")]),
         get(
@@ -221,31 +212,35 @@ def cases() -> list[tuple[str, str, list[tuple[str, str]]]]:
             "/metrics/find",
             [("query", "missing.*"), ("format", "treejson")],
         ),
-        get("find-json-globstar-root", "/metrics/find", [("query", "**"), ("format", "json")]),
         get(
-            "find-json-globstar-nested",
+            "find-completer-globstar-root",
             "/metrics/find",
-            [("query", "golden.**.cpu"), ("format", "json")],
+            [("query", "**"), ("format", "completer")],
         ),
         get(
-            "find-json-globstar-leading",
+            "find-completer-globstar-nested",
             "/metrics/find",
-            [("query", "**.cpu"), ("format", "json")],
+            [("query", "golden.**.cpu"), ("format", "completer")],
         ),
         get(
-            "find-json-brace-nested",
+            "find-completer-globstar-leading",
             "/metrics/find",
-            [("query", "test.{f{o,oo},bar}"), ("format", "json")],
+            [("query", "**.cpu"), ("format", "completer")],
         ),
         get(
-            "find-json-char-range",
+            "find-completer-brace-nested",
             "/metrics/find",
-            [("query", "test.[a-z]oo"), ("format", "json")],
+            [("query", "test.{f{o,oo},bar}"), ("format", "completer")],
         ),
         get(
-            "find-json-escaped-glob-trailing",
+            "find-completer-char-range",
             "/metrics/find",
-            [("query", "esc.foo\\*bar.*"), ("format", "json")],
+            [("query", "test.[a-z]oo"), ("format", "completer")],
+        ),
+        get(
+            "find-completer-escaped-glob-trailing",
+            "/metrics/find",
+            [("query", "esc.foo\\*bar.*"), ("format", "completer")],
         ),
         get(
             "find-completer-duplicate-path",
@@ -253,14 +248,9 @@ def cases() -> list[tuple[str, str, list[tuple[str, str]]]]:
             [("query", "dup"), ("format", "completer")],
         ),
         get(
-            "find-json-empty-query",
+            "find-completer-empty-query",
             "/metrics/find",
-            [("query", ""), ("format", "json")],
-        ),
-        get(
-            "find-json-trailing-dot",
-            "/metrics/find",
-            [("query", "test."), ("format", "json")],
+            [("query", ""), ("format", "completer")],
         ),
         get(
             "find-treejson-trailing-dot",
@@ -273,12 +263,12 @@ def cases() -> list[tuple[str, str, list[tuple[str, str]]]]:
             [("query", "test."), ("format", "completer")],
         ),
         get(
-            "find-json-empty-middle-segment",
+            "find-completer-empty-middle-segment",
             "/metrics/find",
-            [("query", "test..foo"), ("format", "json")],
+            [("query", "test..foo"), ("format", "completer")],
         ),
-        get("find-json-dot", "/metrics/find", [("query", "."), ("format", "json")]),
-        get("find-json-double-dot", "/metrics/find", [("query", ".."), ("format", "json")]),
+        get("find-completer-dot", "/metrics/find", [("query", "."), ("format", "completer")]),
+        get("find-completer-double-dot", "/metrics/find", [("query", ".."), ("format", "completer")]),
         get("expand-missing-query", "/metrics/expand"),
         get(
             "expand-validation-errors",
@@ -361,6 +351,10 @@ def main() -> int:
 
     install_cairo_stubs()
     sys.path.insert(0, os.path.abspath(args.oracle_dir))
+    try:
+        import setuptools  # noqa: F401 - provides the distutils shim on Python >= 3.12
+    except Exception:  # noqa: BLE001 - optional on interpreters that still ship distutils
+        pass
 
     data_dir = tempfile.mkdtemp(prefix="graphite-api-find-parity-")
     whisper_dir = os.path.join(data_dir, "whisper")
@@ -376,11 +370,11 @@ def main() -> int:
         )
     os.environ["GRAPHITE_API_CONFIG"] = config_path
 
-    import graphite_api.utils as oracle_utils
+    import flask
 
-    # Flask 3 raises 415 from request.get_json() without a JSON content type;
-    # graphite-api was written for Flask 0.x where it returned None.
-    oracle_utils.request_json = lambda: None
+    # Flask >= 2.3 raises 415 from request.json without a JSON content type;
+    # graphite-api 1.1.3 was written for Flask 0.x where it returned None.
+    flask.Request.json = property(lambda self: self.get_json(silent=True))
 
     from graphite_api._vendor import whisper
 

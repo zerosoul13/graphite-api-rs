@@ -50,13 +50,14 @@ No row in this repository is currently **Proven drop-in**.
   - Retention bounds (`DROP-API-02`, `DROP-STO-02`): the render fetch mirrors
     Whisper's retention check using `RETENTION_SECONDS` (default 24 hours);
     windows crossing the retention boundary are clipped to it.
-- `GET /metrics/find?query=...&format=treejson|completer|nodelist|json|msgpack` —
+- `GET /metrics/find?query=...&format=treejson|completer` —
   metric discovery/autocomplete matching the pinned `graphite-api` v1.1.3
-  oracle: default `treejson`, `wildcards`, `position`, `from`/`until`
+  (`00a0e5b`) oracle: default `treejson`, `wildcards`, `from`/`until`
   validation, `errors` JSON shape, JSONP callbacks on `jsonify` paths, Python
-  `fnmatch`/brace/`**` glob semantics, and canonical tagged leaf names.
-  `format=json` leaf intervals report ClickHouse stored coverage
-  `[min_ts, max_ts + 60]`. `format=msgpack` is an additive extension consumed by
+  per-segment `fnmatch` matching with 1.1.3's single-pass `{a,b}` brace
+  expansion, and canonical tagged leaf names. Additive extensions beyond
+  1.1.3: `format=json` (ClickHouse stored coverage `[min_ts, max_ts + 60]`
+  intervals), `format=nodelist` with `position`, and `format=msgpack` for
   graphite-web's `RemoteFinder` (shape `path`, `is_leaf`, `intervals`).
 - `GET /metrics` — Graphite metric discovery (alias of `/metrics/find`; missing
   `query` returns the oracle's `400` `{"errors":{"query":"this parameter is
@@ -408,13 +409,13 @@ and the
 | Future clipping (`DROP-TIME-03`) | Yes | Render never exposes future-dated samples; future window returns `[]` | Unit test; conformance [`future-clipped`](https://github.com/zerosoul13/graphite-rs-stack/tree/main/signals/future-clipped) (with ingest rejection + API clamp); not Lean-modeled in this repo | **Tested (proof pending)** |
 | `maxDataPoints` | Yes | Step consolidation aligned to default step | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); unit + live verification (`maxDataPoints=5`) | **Out of scope** |
 | Msgpack / CSV formats | Yes | Field names and CSV escaping implemented | Excluded by [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); integration tests; live msgpack find | **Out of scope** |
-| `/metrics/find` and `/metrics` discovery (`api.metrics-find`) | Yes (`graphite-api` v1.1.3, `0886b7a`) | `treejson` default, `completer`, `nodelist`, `json`; `wildcards`/`position`/`from`/`until` validation and `errors` JSON; Python `fnmatch`/brace/`**` glob semantics; canonical tagged leaf names; intervals = ClickHouse stored coverage; msgpack additive extension for graphite-web RemoteFinder | Oracle parity fixture [metrics-find-expand.json](fixtures/oracle/metrics-find-expand.json) generated from pinned graphite-api 1.1.3 by [generate_find_expand_parity.py](scripts/generate_find_expand_parity.py); parity tests [find_expand_oracle_parity.rs](crates/api/tests/find_expand_oracle_parity.rs); integration tests; no Lean model yet; contract §6 still lists metrics/find APIs as excluded pending change control | **Tested (proof pending)** |
-| `/metrics/expand` (`api.metrics-expand`) | Yes (`graphite-api` v1.1.3, `0886b7a`) | Repeated `query`, `leavesOnly`, `groupByExpr`, branch+leaf results, `errors` JSON validation, JSONP | Oracle parity fixture [metrics-find-expand.json](fixtures/oracle/metrics-find-expand.json) generated from pinned graphite-api 1.1.3 by [generate_find_expand_parity.py](scripts/generate_find_expand_parity.py); parity tests [find_expand_oracle_parity.rs](crates/api/tests/find_expand_oracle_parity.rs); integration tests; no Lean model yet; contract §6 still lists metrics/find APIs as excluded pending change control | **Tested (proof pending)** |
+| `/metrics/find` and `/metrics` discovery (`api.metrics-find`) | Yes (`graphite-api` v1.1.3, `00a0e5b`) | 1.1.3 formats `treejson` default and `completer`; `wildcards`/`from`/`until` validation and `errors` JSON; Python per-segment `fnmatch` and single-pass `{a,b}` brace matching; canonical tagged leaf names. Additive extensions beyond 1.1.3: `json` (ClickHouse stored coverage intervals), `nodelist` + `position`, and `msgpack` for graphite-web `RemoteFinder` | Oracle parity fixture [metrics-find-expand.json](fixtures/oracle/metrics-find-expand.json) generated from pinned graphite-api 1.1.3 (`00a0e5b`), 62 cases, by [generate_find_expand_parity.py](scripts/generate_find_expand_parity.py); parity tests [find_expand_oracle_parity.rs](crates/api/tests/find_expand_oracle_parity.rs) plus separate additive-extension tests; integration tests; no Lean model yet; contract §6 no longer excludes the endpoint (BRO-236) | **Tested (proof pending)** |
+| `/metrics/expand` (`api.metrics-expand`) | Yes (`graphite-api` v1.1.3, `00a0e5b`) | Repeated `query`, `leavesOnly`, `groupByExpr`, branch+leaf results, `errors` JSON validation, JSONP | Oracle parity fixture [metrics-find-expand.json](fixtures/oracle/metrics-find-expand.json) generated from pinned graphite-api 1.1.3 (`00a0e5b`) by [generate_find_expand_parity.py](scripts/generate_find_expand_parity.py); parity tests [find_expand_oracle_parity.rs](crates/api/tests/find_expand_oracle_parity.rs); integration tests; no Lean model yet; contract §6 no longer excludes the endpoint (BRO-236) | **Tested (proof pending)** |
 | `/metrics/index.json`, `/version` | Yes (`graphite-api` v1.1.3) | Canonical metric list and version string | Outside the starter contract — [contract §6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); integration tests; live verification | **Out of scope** |
 | Prometheus listener | No (additive) | Contract names/labels/buckets, dedicated `PROMETHEUS_ADDR`, initialized functions/routes, unknown → `other` | Additive — not oracle parity; [`metrics.rs`](crates/api/src/metrics.rs) unit tests; integration test; live verification; stack `metric_smoke.py` compatible | **Tested (proof pending)** |
 | ClickHouse parameterization | Not applicable (storage backend) | `param_mN` placeholders, identifier validation, `FINAL`, bounds | Integration test asserts SQL/params ([`http_integration.rs`](crates/api/tests/http_integration.rs)); unit tests on parsers/config; no Lean model of SQL | **Tested (proof pending)** |
 | Config compatibility | Yes (`graphite-api` env contract) | Env contract matches demo stack; invalid values fail fast; `GRAPHITE_API_CONFIG` rejected clearly; profile switch | Config unit tests; legacy YAML/Python config shapes not supported; no Lean model; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
-| Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Yes (stack oracle) | Owned by ingest/go-carbon port; conformance passes against the stack's interim ingest with `RETENTION_SECONDS=86400` | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
+| Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Yes (stack oracle) | Owned by ingest/go-carbon port; conformance passes against pinned go-carbon-rs ingest (`15ffb0e`, `60s:24h` schema) | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
 | Config check signals (`DROP-CFG-*`) | Yes (go-carbon oracle) | Owned by go-carbon port; skipped by the API target | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
 | graphite-web remote storage | Yes (graphite-web `RemoteReader`, `local=1`/`noCache=1`) | Universal aligned grid with leading nulls matches what `RemoteReader` expects, so locally evaluated functions match golden outputs | Outside the starter contract — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); local graphite-web 1.2.1-pre2 check: `12/12` golden targets match end to end | **Out of scope** |
 | Stack Compose / Grafana e2e | Yes (full containerized stack) | Local native graphite-web path verified (`12/12` golden targets); full Compose + Grafana not executable in this environment; wired in `graphite-rs-stack` CI | Local native verification; tracked in [stack #4](https://github.com/zerosoul13/graphite-rs-stack/issues/4) | **Partial** |
@@ -423,8 +424,8 @@ and the
 
 1. **Retention and pickle/config signals belong to other components** — the
    API passes the 13 conformance signals applicable to `ingest.plaintext`,
-   `render`, `tags`, and `storage` using the stack's interim ingest with
-   `RETENTION_SECONDS=86400`. `pickle-ingest` needs an ingest port with pickle
+   `render`, `tags`, and `storage` using pinned go-carbon-rs ingest
+   (`15ffb0e`). `pickle-ingest` needs an ingest port with pickle
    support; `config-valid`/`config-invalid` test go-carbon configuration.
 2. **Legacy `graphite-api` YAML/Python config files** — not parsed;
    `GRAPHITE_API_CONFIG` is rejected explicitly and environment configuration is
@@ -448,23 +449,26 @@ and the
 7. **Image rendering / PNG** — only `json`, `msgpack`, and `csv` render
    formats are supported; graphical functions and PNG output are out of scope.
 8. **Compose e2e not run in the handoff environment** — Podman/Docker were
-   unavailable; validation here ran the binary and stack interim ingest against
-   a real local ClickHouse instance, plus the full `graphite-rs-stack`
+   unavailable; validation here ran the binary and pinned go-carbon-rs ingest
+   against a real local ClickHouse instance, plus the full `graphite-rs-stack`
    conformance suite with a no-lifecycle local target.
 9. **Discovery parity and contract §6** — `/metrics/find` (plus the `/metrics`
    alias) and `/metrics/expand` match the pinned `graphite-api` v1.1.3
-   (`0886b7a`) oracle formats, validation errors, and glob semantics, and are
-   recorded as **Tested (proof pending)**. Drop-in contract v0.1.0 §6 still
-   lists metrics/find APIs as explicit exclusions, so folding them into the
-   contract needs change control. `format=msgpack` on `/metrics/find` is an
-   additive extension consumed by graphite-web's `RemoteFinder`; it is not part
-   of graphite-api 1.1.3's accepted format list. Malformed tagged names are
-   hidden by read-time tag canonicalization as noted above.
+   (`00a0e5b`) oracle formats, validation errors, and matching semantics, and
+   are recorded as **Tested (proof pending)**. Drop-in contract §6 no longer
+   excludes the metrics/find discovery APIs (BRO-236). `format=json`,
+   `format=nodelist` with `position`, and `format=msgpack` on `/metrics/find`
+   are additive extensions beyond 1.1.3's `treejson`/`completer` surface
+   (`msgpack` is consumed by graphite-web's `RemoteFinder`); they are covered
+   by separate extension tests, not asserted as 1.1.3 oracle behavior.
+   Malformed tagged names are hidden by read-time tag canonicalization as
+   noted above.
 10. **Discovery leaf intervals** — ClickHouse-backed leaves report stored data
     coverage `[min_ts, max_ts + 60]` in `intervals`, whereas Whisper exposes a
     wall-clock retention/mtime window. The oracle parity generator pins the
     finder clock, file mtimes, and archive retention so the oracle interval
-    equals the ClickHouse coverage mapping for exact `format=json` comparison.
+    equals the ClickHouse coverage mapping for exact `format=json` extension
+    comparison.
 
 ## Releasing
 
