@@ -415,7 +415,7 @@ and the
 | Prometheus listener | No (additive) | Contract names/labels/buckets, dedicated `PROMETHEUS_ADDR`, initialized functions/routes, unknown → `other` | Additive — not oracle parity; [`metrics.rs`](crates/api/src/metrics.rs) unit tests; integration test; live verification; stack `metric_smoke.py` compatible | **Tested (proof pending)** |
 | ClickHouse parameterization | Not applicable (storage backend) | `param_mN` placeholders, identifier validation, `FINAL`, bounds | Integration test asserts SQL/params ([`http_integration.rs`](crates/api/tests/http_integration.rs)); unit tests on parsers/config; no Lean model of SQL | **Tested (proof pending)** |
 | Config compatibility | Yes (`graphite-api` env contract) | Env contract matches demo stack; invalid values fail fast; `GRAPHITE_API_CONFIG` rejected clearly; profile switch | Config unit tests; legacy YAML/Python config shapes not supported; no Lean model; tracked in [#2](https://github.com/zerosoul13/graphite-api-rs/issues/2) | **Partial** |
-| Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Yes (stack oracle) | Owned by ingest/go-carbon port; conformance passes against the stack's interim ingest with `RETENTION_SECONDS=86400` | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
+| Ingest / storage assertions (`DROP-ING-*`, `DROP-TIME-01/02`, `DROP-STO-*`) | Yes (stack oracle) | Owned by ingest/go-carbon port; conformance passes against pinned go-carbon-rs ingest (`15ffb0e`, `60s:24h` schema) | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
 | Config check signals (`DROP-CFG-*`) | Yes (go-carbon oracle) | Owned by go-carbon port; skipped by the API target | Owned by another component — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions) | **Out of scope** |
 | graphite-web remote storage | Yes (graphite-web `RemoteReader`, `local=1`/`noCache=1`) | Universal aligned grid with leading nulls matches what `RemoteReader` expects, so locally evaluated functions match golden outputs | Outside the starter contract — [contract §3.1](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#31-profiles-and-claimed-capabilities), [§6](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md#6-explicit-exclusions); local graphite-web 1.2.1-pre2 check: `12/12` golden targets match end to end | **Out of scope** |
 | Stack Compose / Grafana e2e | Yes (full containerized stack) | Local native graphite-web path verified (`12/12` golden targets); full Compose + Grafana not executable in this environment; wired in `graphite-rs-stack` CI | Local native verification; tracked in [stack #4](https://github.com/zerosoul13/graphite-rs-stack/issues/4) | **Partial** |
@@ -424,8 +424,8 @@ and the
 
 1. **Retention and pickle/config signals belong to other components** — the
    API passes the 13 conformance signals applicable to `ingest.plaintext`,
-   `render`, `tags`, and `storage` using the stack's interim ingest with
-   `RETENTION_SECONDS=86400`. `pickle-ingest` needs an ingest port with pickle
+   `render`, `tags`, and `storage` using pinned go-carbon-rs ingest
+   (`15ffb0e`). `pickle-ingest` needs an ingest port with pickle
    support; `config-valid`/`config-invalid` test go-carbon configuration.
 2. **Legacy `graphite-api` YAML/Python config files** — not parsed;
    `GRAPHITE_API_CONFIG` is rejected explicitly and environment configuration is
@@ -449,8 +449,8 @@ and the
 7. **Image rendering / PNG** — only `json`, `msgpack`, and `csv` render
    formats are supported; graphical functions and PNG output are out of scope.
 8. **Compose e2e not run in the handoff environment** — Podman/Docker were
-   unavailable; validation here ran the binary and stack interim ingest against
-   a real local ClickHouse instance, plus the full `graphite-rs-stack`
+   unavailable; validation here ran the binary and pinned go-carbon-rs ingest
+   against a real local ClickHouse instance, plus the full `graphite-rs-stack`
    conformance suite with a no-lifecycle local target.
 9. **Discovery parity and contract §6** — `/metrics/find` (plus the `/metrics`
    alias) and `/metrics/expand` match the pinned `graphite-api` v1.1.3
