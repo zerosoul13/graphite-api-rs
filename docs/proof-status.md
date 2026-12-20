@@ -8,8 +8,9 @@ vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of s
 No clause is **Proven drop-in**: the Lean proofs cover the contract model only
 and implementation refinement is not proved. The `/metrics/find` and
 `/metrics/expand` discovery endpoints (`api.metrics-find`, `api.metrics-expand`
-in the VDC catalog) are outside contract v0.1.0 §6 and are tracked as **Tested
-(proof pending)** in the README compatibility matrix.
+in the VDC catalog) are in scope after the contract §6 exclusion was removed
+(BRO-236) and are tracked as **Tested (proof pending)** in the README
+compatibility matrix; Lean proofs for them remain pending.
 
 What implementation refinement means, the model-to-code proof plan, cost, and
 change control are recorded in

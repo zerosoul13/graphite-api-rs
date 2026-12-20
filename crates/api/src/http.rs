@@ -454,31 +454,35 @@ fn handle_find(params: &QueryParams, state: &AppState) -> Reply {
             }
         },
     };
-    let position = match params.get("position") {
-        None => -1,
-        Some(raw) => match parse_python_int(raw) {
-            Some(value) => value,
-            None => {
-                errors.insert("position".into(), serde_json::json!("must be an integer,"));
-                -1
-            }
-        },
-    };
     let format = params.get("format").unwrap_or("treejson").to_string();
-    let oracle_format = matches!(
+    // graphite-api 1.1.3 accepts only `treejson` and `completer`. `nodelist`
+    // and `json` are additive post-1.1.3 extensions, and `msgpack` is an
+    // additive extension consumed by graphite-web's RemoteFinder
+    // (`CLUSTER_SERVERS = ["...?format=msgpack"]`).
+    let format_supported = matches!(
         format.as_str(),
-        "treejson" | "completer" | "nodelist" | "json"
+        "treejson" | "completer" | "nodelist" | "json" | "msgpack"
     );
-    // `msgpack` is an additive extension consumed by graphite-web's
-    // RemoteFinder (`CLUSTER_SERVERS = ["...?format=msgpack"]`); it is not in
-    // graphite-api 1.1.3's accepted format list.
-    let format_supported = oracle_format || format == "msgpack";
     if !format_supported {
         errors.insert(
             "format".into(),
             serde_json::json!(format!("unrecognized format: \"{format}\".")),
         );
     }
+    // graphite-api 1.1.3 ignores `position` on `/metrics/find`; keep validation
+    // only for the additive `nodelist` extension that consumes it.
+    let position = match params.get("position") {
+        None => -1,
+        Some(raw) => match parse_python_int(raw) {
+            Some(value) => value,
+            None => {
+                if format == "nodelist" {
+                    errors.insert("position".into(), serde_json::json!("must be an integer,"));
+                }
+                -1
+            }
+        },
+    };
     let query = params.get("query");
     if query.is_none() {
         errors.insert(

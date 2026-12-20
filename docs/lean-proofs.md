@@ -104,10 +104,11 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
   the Prometheus metric contract (covered by Rust unit/integration and local
   graphite-web tests; the guard is a fetch-bound emulation and monitoring is
   outside the drop-in contract).
-- `/metrics/find` and `/metrics/expand` discovery semantics (Python `fnmatch`
-  and brace/`**` glob matching, response formats, error shapes, and tag-name
-  matching) — not Lean-modeled in this repository; covered by oracle parity
-  fixtures and integration tests against pinned graphite-api 1.1.3 (`0886b7a`).
+- `/metrics/find` and `/metrics/expand` discovery semantics (Python
+  per-segment `fnmatch`, single-pass brace matching, response formats, error
+  shapes, and tag-name matching) — not Lean-modeled in this repository; covered
+  by oracle parity fixtures and integration tests against pinned graphite-api
+  1.1.3 (`00a0e5b`), with additive extensions tested separately.
 - ClickHouse SQL generation, `param_mN` binding, `FINAL` duplicate collapse,
   and identifier validation (covered by Rust unit/integration tests).
 - Legacy `graphite-api` YAML/Python configuration file parsing — not

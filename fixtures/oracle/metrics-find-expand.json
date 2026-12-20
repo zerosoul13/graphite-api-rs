@@ -17,7 +17,6 @@
       "body": {
         "errors": {
           "from": "must be an epoch timestamp.",
-          "position": "must be an integer,",
           "until": "must be an epoch timestamp.",
           "wildcards": "must be 0 or 1."
         }
@@ -192,61 +191,55 @@
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "bar",
+            "path": "test.bar."
+          },
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          },
+          {
+            "is_leaf": 0,
+            "name": "wat",
+            "path": "test.wat."
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-from-until-ignored",
-      "query": "query=test.%2A&format=json&from=0&until=100",
+      "id": "find-completer-from-until-ignored",
+      "query": "query=test.%2A&format=completer&from=0&until=100",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "bar",
+            "path": "test.bar."
+          },
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          },
+          {
+            "is_leaf": 0,
+            "name": "wat",
+            "path": "test.wat."
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-position-ignored",
-      "query": "query=test.%2A&format=json&position=0",
+      "id": "find-completer-position-ignored",
+      "query": "query=test.%2A&format=completer&position=0",
       "status": 200
     },
     {
@@ -403,437 +396,275 @@
     },
     {
       "body": {
-        "nodes": [
-          "baz",
-          "cpu",
-          "cpu;host=web1;region=us",
-          "cpu;host=web2;region=us",
-          "memory",
-          "requests",
-          "welp"
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "cpu;host=web1;region=us",
+            "path": "gold.tagged.cpu;host=web1;region=us"
+          },
+          {
+            "is_leaf": 1,
+            "name": "cpu;host=web2;region=us",
+            "path": "gold.tagged.cpu;host=web2;region=us"
+          }
         ]
       },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-nodelist",
-      "query": "query=%2A.%2A.%2A&format=nodelist",
+      "id": "find-completer-tag-wildcard",
+      "query": "query=gold.tagged.%2A&format=completer",
       "status": 200
     },
     {
       "body": {
-        "nodes": [
-          "gold",
-          "golden",
-          "test"
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "cpu;host=web1;region=us",
+            "path": "gold.tagged.cpu;host=web1;region=us"
+          }
         ]
       },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-nodelist-position",
-      "query": "query=%2A.%2A.%2A&format=nodelist&position=0",
+      "id": "find-completer-tag-exact",
+      "query": "query=gold.tagged.cpu%3Bhost%3Dweb1%3Bregion%3Dus&format=completer",
       "status": 200
     },
     {
       "body": {
-        "nodes": [
-          "test"
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "cpu",
+            "path": "golden.gauge.cpu"
+          },
+          {
+            "is_leaf": 1,
+            "name": "memory",
+            "path": "golden.gauge.memory"
+          },
+          {
+            "is_leaf": 1,
+            "name": "requests",
+            "path": "golden.counter.requests"
+          }
         ]
       },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-nodelist-negative-position",
-      "query": "query=test.%2A&format=nodelist&position=-2",
+      "id": "find-completer-braces",
+      "query": "query=golden.%7Bgauge%2Ccounter%7D.%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "counter",
+            "path": "golden.counter."
+          },
+          {
+            "is_leaf": 0,
+            "name": "gauge",
+            "path": "golden.gauge."
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json",
-      "query": "query=test.%2A&format=json",
+      "id": "find-completer-globstar",
+      "query": "query=golden.%2A%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "gold.tagged.cpu;host=web1;region=us"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "gold.tagged.cpu;host=web2;region=us"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "cpu",
+            "path": "golden.gauge.cpu"
+          },
+          {
+            "is_leaf": 1,
+            "name": "memory",
+            "path": "golden.gauge.memory"
+          },
+          {
+            "is_leaf": 1,
+            "name": "requests",
+            "path": "golden.counter.requests"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-tag-wildcard",
-      "query": "query=gold.tagged.%2A&format=json",
+      "id": "find-completer-globstar-middle",
+      "query": "query=golden.%2A.%2A%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "gold.tagged.cpu;host=web1;region=us"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "bar",
+            "path": "test.bar."
+          },
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-tag-exact",
-      "query": "query=gold.tagged.cpu%3Bhost%3Dweb1%3Bregion%3Dus&format=json",
+      "id": "find-completer-char-class",
+      "query": "query=t%3Fst.%5Bbf%5D%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.counter.requests"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.cpu"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.memory"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          },
+          {
+            "is_leaf": 0,
+            "name": "wat",
+            "path": "test.wat."
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-braces",
-      "query": "query=golden.%7Bgauge%2Ccounter%7D.%2A&format=json",
+      "id": "find-completer-negated-class",
+      "query": "query=test.%5B%21b%5D%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "golden.counter"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.counter.requests"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "golden.gauge"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.cpu"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.memory"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "dup",
+            "path": "dup."
+          },
+          {
+            "is_leaf": 1,
+            "name": "dup",
+            "path": "dup"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-globstar",
-      "query": "query=golden.%2A%2A&format=json",
+      "id": "find-completer-branch-and-leaf-same-path",
+      "query": "query=dup&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.counter.requests"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.cpu"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.memory"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "foo*bar",
+            "path": "esc.foo*bar"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-globstar-middle",
-      "query": "query=golden.%2A.%2A%2A&format=json",
+      "id": "find-completer-escaped-literal",
+      "query": "query=esc.foo%5C%2Abar&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "foo*bar",
+            "path": "esc.foo*bar"
+          },
+          {
+            "is_leaf": 1,
+            "name": "fooXbar",
+            "path": "esc.fooXbar"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-char-class",
-      "query": "query=t%3Fst.%5Bbf%5D%2A&format=json",
+      "id": "find-completer-unescaped-glob",
+      "query": "query=esc.foo%2Abar&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-negated-class",
-      "query": "query=test.%5B%21b%5D%2A&format=json",
+      "id": "find-completer-no-match",
+      "query": "query=missing.%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "dup"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "dup"
-        }
-      ],
-      "content_type": "application/json",
-      "endpoint": "/metrics/find",
-      "id": "find-json-branch-and-leaf-same-path",
-      "query": "query=dup&format=json",
-      "status": 200
-    },
-    {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "esc.foo*bar"
-        }
-      ],
-      "content_type": "application/json",
-      "endpoint": "/metrics/find",
-      "id": "find-json-escaped-literal",
-      "query": "query=esc.foo%5C%2Abar&format=json",
-      "status": 200
-    },
-    {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "esc.foo*bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "esc.fooXbar"
-        }
-      ],
-      "content_type": "application/json",
-      "endpoint": "/metrics/find",
-      "id": "find-json-unescaped-glob",
-      "query": "query=esc.foo%2Abar&format=json",
-      "status": 200
-    },
-    {
-      "body": [],
-      "content_type": "application/json",
-      "endpoint": "/metrics/find",
-      "id": "find-json-no-match",
-      "query": "query=missing.%2A&format=json",
-      "status": 200
-    },
-    {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "bar",
+            "path": "test.bar."
+          },
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          },
+          {
+            "is_leaf": 0,
+            "name": "wat",
+            "path": "test.wat."
+          }
+        ]
+      },
       "content_type": "text/javascript",
       "endpoint": "/metrics/find",
-      "id": "find-json-jsonp",
+      "id": "find-completer-jsonp",
       "jsonp": "foo",
-      "query": "query=test.%2A&format=json&jsonp=foo",
+      "query": "query=test.%2A&format=completer&jsonp=foo",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "bar",
+            "path": "test.bar."
+          },
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          },
+          {
+            "is_leaf": 0,
+            "name": "wat",
+            "path": "test.wat."
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics",
       "id": "find-metrics-alias",
-      "query": "query=test.%2A&format=json",
+      "query": "query=test.%2A&format=completer",
       "status": 200
     },
     {
@@ -907,281 +738,111 @@
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "dup"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "dup"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "dup.child"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "esc"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "esc.foo*bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "esc.fooXbar"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "gold"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "gold.tagged"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "gold.tagged.cpu;host=web1;region=us"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "gold.tagged.cpu;host=web2;region=us"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "golden"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "golden.counter"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.counter.requests"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "golden.gauge"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.cpu"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.memory"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.bar.baz"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        },
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.wat"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.wat.welp"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000100
-            }
-          ],
-          "is_leaf": true,
-          "path": "top"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 0,
+            "name": "dup",
+            "path": "dup."
+          },
+          {
+            "is_leaf": 1,
+            "name": "dup",
+            "path": "dup"
+          },
+          {
+            "is_leaf": 0,
+            "name": "esc",
+            "path": "esc."
+          },
+          {
+            "is_leaf": 0,
+            "name": "gold",
+            "path": "gold."
+          },
+          {
+            "is_leaf": 0,
+            "name": "golden",
+            "path": "golden."
+          },
+          {
+            "is_leaf": 0,
+            "name": "test",
+            "path": "test."
+          },
+          {
+            "is_leaf": 1,
+            "name": "top",
+            "path": "top"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-globstar-root",
-      "query": "query=%2A%2A&format=json",
+      "id": "find-completer-globstar-root",
+      "query": "query=%2A%2A&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.cpu"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "cpu",
+            "path": "golden.gauge.cpu"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-globstar-nested",
-      "query": "query=golden.%2A%2A.cpu&format=json",
+      "id": "find-completer-globstar-nested",
+      "query": "query=golden.%2A%2A.cpu&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "golden.gauge.cpu"
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-globstar-leading",
-      "query": "query=%2A%2A.cpu&format=json",
+      "id": "find-completer-globstar-leading",
+      "query": "query=%2A%2A.cpu&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test.bar"
-        },
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-brace-nested",
-      "query": "query=test.%7Bf%7Bo%2Coo%7D%2Cbar%7D&format=json",
+      "id": "find-completer-brace-nested",
+      "query": "query=test.%7Bf%7Bo%2Coo%7D%2Cbar%7D&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        }
-      ],
+      "body": {
+        "metrics": [
+          {
+            "is_leaf": 1,
+            "name": "foo",
+            "path": "test.foo"
+          }
+        ]
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-char-range",
-      "query": "query=test.%5Ba-z%5Doo&format=json",
+      "id": "find-completer-char-range",
+      "query": "query=test.%5Ba-z%5Doo&format=completer",
       "status": 200
     },
     {
-      "body": [],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-escaped-glob-trailing",
-      "query": "query=esc.foo%5C%2Abar.%2A&format=json",
+      "id": "find-completer-escaped-glob-trailing",
+      "query": "query=esc.foo%5C%2Abar.%2A&format=completer",
       "status": 200
     },
     {
@@ -1206,43 +867,17 @@
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": ""
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-empty-query",
-      "query": "query=&format=json",
+      "id": "find-completer-empty-query",
+      "query": "query=&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": "test."
-        }
-      ],
-      "content_type": "application/json",
-      "endpoint": "/metrics/find",
-      "id": "find-json-trailing-dot",
-      "query": "query=test.&format=json",
-      "status": 200
-    },
-    {
-      "body": [
-        {
-          "allowChildren": 1,
-          "expandable": 1,
-          "id": "dup.",
-          "leaf": 0,
-          "text": ""
-        }
-      ],
+      "body": [],
       "content_type": "application/json",
       "endpoint": "/metrics/find",
       "id": "find-treejson-trailing-dot",
@@ -1251,13 +886,7 @@
     },
     {
       "body": {
-        "metrics": [
-          {
-            "is_leaf": 0,
-            "name": "",
-            "path": "test.."
-          }
-        ]
+        "metrics": []
       },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
@@ -1266,50 +895,33 @@
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [
-            {
-              "end": 1700000160,
-              "start": 1700000040
-            }
-          ],
-          "is_leaf": true,
-          "path": "test.foo"
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-empty-middle-segment",
-      "query": "query=test..foo&format=json",
+      "id": "find-completer-empty-middle-segment",
+      "query": "query=test..foo&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": ""
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-dot",
-      "query": "query=.&format=json",
+      "id": "find-completer-dot",
+      "query": "query=.&format=completer",
       "status": 200
     },
     {
-      "body": [
-        {
-          "intervals": [],
-          "is_leaf": false,
-          "path": ""
-        }
-      ],
+      "body": {
+        "metrics": []
+      },
       "content_type": "application/json",
       "endpoint": "/metrics/find",
-      "id": "find-json-double-dot",
-      "query": "query=..&format=json",
+      "id": "find-completer-double-dot",
+      "query": "query=..&format=completer",
       "status": 200
     },
     {
@@ -1522,9 +1134,7 @@
     },
     {
       "body": {
-        "results": [
-          "test."
-        ]
+        "results": []
       },
       "content_type": "application/json",
       "endpoint": "/metrics/expand",
@@ -1548,7 +1158,7 @@
     }
   ],
   "oracle": {
-    "commit": "0886b7adcf985a1e8bcb084f6dd1dc166a3f3dff",
+    "commit": "00a0e5bae2c03b9b824b6e22341525ef7ee0a91c",
     "component": "graphite-api",
     "generator": "scripts/generate_find_expand_parity.py",
     "notes": "Finder clock and mtimes are pinned to max_ts + 60 and each Whisper archive retention is set to max_ts + 60 - min_ts so leaf intervals equal ClickHouse data coverage [min_ts, max_ts + 60].",

@@ -1000,72 +1000,34 @@ struct RawMatch {
     intervals: Vec<[i64; 2]>,
 }
 
-fn collect_descendants(node: &CatalogTree, out: &mut Vec<RawMatch>) {
-    for child in node.children.values() {
-        if child.is_directory() {
-            out.push(RawMatch {
-                path: child.path.clone(),
-                is_leaf: false,
-                intervals: Vec::new(),
+/// Match one path component exactly as graphite-api 1.1.3's finder
+/// `match_entries` does: a single non-recursive `{a,b}` group expanded from the
+/// first `{` to the first following `}` (later releases added recursive brace
+/// expansion and multi-segment `**`; both are intentionally not applied here).
+fn find_component_matches(pattern: &str, text: &str) -> bool {
+    let open = pattern.find('{');
+    let close = pattern.find('}');
+    if let (Some(open), Some(close)) = (open, close) {
+        if close > open {
+            let prefix = &pattern[..open];
+            let suffix = &pattern[close + 1..];
+            let body = &pattern[open + 1..close];
+            return body.split(',').any(|variation| {
+                let variant = format!("{prefix}{variation}{suffix}");
+                fnmatch_segment(&variant, text)
             });
         }
-        if child.has_leaf {
-            out.push(RawMatch {
-                path: child.path.clone(),
-                is_leaf: true,
-                intervals: child.intervals.clone(),
-            });
-        }
-        collect_descendants(child, out);
     }
-}
-
-fn collect_directories<'a>(node: &'a CatalogTree, out: &mut Vec<&'a CatalogTree>) {
-    out.push(node);
-    for child in node.children.values() {
-        if !child.children.is_empty() {
-            collect_directories(child, out);
-        }
-    }
+    fnmatch_segment(pattern, text)
 }
 
 fn walk_children(node: &CatalogTree, patterns: &[&str], out: &mut Vec<RawMatch>) {
     let Some((segment, rest)) = patterns.split_first() else {
         return;
     };
-    if segment.is_empty() {
-        // `os.path.join(dir, "")` is the directory itself: an empty pattern
-        // component resolves to the current directory. For the final segment
-        // the oracle yields that directory as a branch with a trailing dot
-        // (or "" at the root); non-terminal empty segments are transparent.
-        if rest.is_empty() {
-            let path = if node.path.is_empty() {
-                String::new()
-            } else {
-                format!("{}.", node.path)
-            };
-            out.push(RawMatch {
-                path,
-                is_leaf: false,
-                intervals: Vec::new(),
-            });
-        } else {
-            walk_children(node, rest, out);
-        }
-        return;
-    }
-    if *segment == "**" {
-        if rest.is_empty() {
-            collect_descendants(node, out);
-        } else {
-            let mut directories = Vec::new();
-            collect_directories(node, &mut directories);
-            for directory in directories {
-                walk_children(directory, rest, out);
-            }
-        }
-        return;
-    }
+    // graphite-api 1.1.3 matches each dot-separated component against the
+    // entries of the current directory. Empty components match nothing and
+    // terminal `**` is an ordinary single-component fnmatch wildcard.
     let wildcard = has_wildcard(segment);
     let candidates: Vec<&CatalogTree> = if wildcard {
         node.children.values().collect()
@@ -1074,7 +1036,7 @@ fn walk_children(node: &CatalogTree, patterns: &[&str], out: &mut Vec<RawMatch>)
     };
     if rest.is_empty() {
         for child in candidates {
-            if !segment_matches(segment, child.path.rsplit('.').next().unwrap_or("")) {
+            if !find_component_matches(segment, child.path.rsplit('.').next().unwrap_or("")) {
                 continue;
             }
             if child.is_directory() {
@@ -1095,7 +1057,7 @@ fn walk_children(node: &CatalogTree, patterns: &[&str], out: &mut Vec<RawMatch>)
     } else {
         for child in candidates {
             let name = child.path.rsplit('.').next().unwrap_or("");
-            if child.is_directory() && segment_matches(segment, name) {
+            if child.is_directory() && find_component_matches(segment, name) {
                 walk_children(child, rest, out);
             }
         }
@@ -1494,10 +1456,17 @@ mod tests {
         let braces = find_nodes(&metrics, "golden.{gauge,counter}.*");
         let paths: Vec<&str> = braces.iter().map(|node| node.path.as_str()).collect();
         assert_eq!(paths, vec!["golden.counter.requests", "golden.gauge.cpu"]);
+        // graphite-api 1.1.3 treats `**` as a single-component fnmatch
+        // wildcard: a terminal `**` returns the direct children of the prefix
+        // (branches only here), and a leading `**` matches one top-level
+        // directory before continuing.
         let terminal_globstar = find_nodes(&metrics, "golden.**");
-        assert_eq!(terminal_globstar.len(), 4);
-        assert_eq!(terminal_globstar[0].path, "golden.counter");
-        assert!(!terminal_globstar[0].is_leaf);
+        let paths: Vec<&str> = terminal_globstar
+            .iter()
+            .map(|node| node.path.as_str())
+            .collect();
+        assert_eq!(paths, vec!["golden.counter", "golden.gauge"]);
+        assert!(terminal_globstar.iter().all(|node| !node.is_leaf));
         let middle_globstar = find_nodes(&metrics, "golden.*.**");
         let paths: Vec<&str> = middle_globstar
             .iter()
@@ -1505,9 +1474,12 @@ mod tests {
             .collect();
         assert_eq!(paths, vec!["golden.counter.requests", "golden.gauge.cpu"]);
         let leading_globstar = find_nodes(&metrics, "**.cpu");
-        assert_eq!(leading_globstar.len(), 1);
-        assert_eq!(leading_globstar[0].path, "golden.gauge.cpu");
-        assert!(leading_globstar[0].is_leaf);
+        assert!(leading_globstar.is_empty());
+        // 1.1.3 brace expansion is non-recursive (first `{` through first `}`),
+        // and empty path components match nothing rather than synthesizing a
+        // branch.
+        assert!(find_nodes(&metrics, "test.{f{o,oo},bar}").is_empty());
+        assert!(find_nodes(&metrics, "golden..gauge").is_empty());
 
         // Escaped `\*` is stripped for matching, then the matched field is
         // rewritten to the literal pattern field (graphite-api quirk), so the
@@ -1545,10 +1517,8 @@ mod tests {
         let children = find_nodes(&metrics, "dup.*");
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].path, "dup.child");
-        let empty = find_nodes(&metrics, "");
-        assert_eq!(empty.len(), 1);
-        assert_eq!(empty[0].path, "");
-        assert!(!empty[0].is_leaf);
+        assert!(find_nodes(&metrics, "").is_empty());
+        assert!(find_nodes(&metrics, "dup.").is_empty());
     }
 
     #[test]
