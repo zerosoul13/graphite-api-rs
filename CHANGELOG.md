@@ -8,6 +8,79 @@ section before tagging.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
+### Added
+
+- Oracle-parity `/metrics/find` and `/metrics/expand` discovery for the
+  graphite-api v1.1.3 (`00a0e5b`) subset: `treejson` default, `completer`,
+  validation error shapes, JSONP, Python per-segment `fnmatch`/single-pass brace
+  matching, canonical tagged leaf matching, `leavesOnly`/`groupByExpr`/
+  multi-query expansion, plus additive `json`, `nodelist`, and msgpack
+  `RemoteFinder` extensions. Adds the pinned-oracle parity fixture
+  (`fixtures/oracle/metrics-find-expand.json`), its generator
+  (`scripts/generate_find_expand_parity.py`), and
+  `crates/api/tests/find_expand_oracle_parity.rs`.
+- Graphite-web tag autocomplete endpoints `GET`/`POST /tags/autoComplete/tags`
+  and `/tags/autoComplete/values` over the canonical ClickHouse tag data
+  (BRO-126): `tagPrefix`/`valuePrefix`, `limit`, repeated `expr`/`expr[]`
+  predicates (`=`, `!=`, `=~`, `!=~`), sorted JSON string lists, and the exact
+  Grafana Graphite datasource tag-fetch request now returns HTTP 200 instead of
+  404. Includes a graphite-web 1.1.10 oracle parity fixture/regression test,
+  integration tests, and live verification.
+- Query/render benchmark harness (`bench/loadtest.py`, `bench/bench.py`) against
+  the pinned graphite-web 1.1.10 + Whisper oracle: sequential p50/p95/p99
+  latency, closed-loop throughput per function, CPU per request, peak RSS, and
+  ClickHouse query latency from `system.query_log` (Prometheus histogram
+  fallback), with response parity verification and Markdown/JSON reports.
+- Soak harness (`bench/soak.py`) covering sustained mixed render load,
+  retention/window probes (active window, `from` exclusive/`until` inclusive,
+  stale point outside active window, future clipping, range cap), and restart
+  with data/responses unchanged across stop and start.
+- Performance budgets and regression gates (`bench/budgets.json`, committed
+  baseline, `bench/README.md`) wired into a `performance-gate` PR job in
+  `.github/workflows/ci.yml` and a weekly/manual full benchmark + soak workflow
+  in `.github/workflows/bench.yml`.
+
+
+- Rust `graphite-api` query/render slice over ClickHouse: `/render`,
+  `/metrics/find`, `/metrics/expand`, `/metrics/index.json`, `/version`,
+  `/healthz`, `/readyz`, and graphite-web remote-storage compatibility.
+- Starter contract functions, tags/`seriesByTag`, Graphite-web grid semantics,
+  JSON/msgpack/CSV formats, query bounds and parameterized ClickHouse queries.
+- Shared Prometheus metric contract (`brownfield_graphite_api_*`) on the
+  dedicated `PROMETHEUS_ADDR` listener, live verification and stack-suite
+  scripts, and golden-signal conformance evidence (13/13 standalone,
+  combined 16/16 in local stack evidence).
+- Lean 4 model proofs (`proofs/lean`) for grid, starter functions, `summarize`,
+  and tag normalization; implementation refinement remains unproven.
+- Release gate integration: tag workflow
+  `.github/workflows/release.yml` calls the shared
+  `graphite-rs-stack/.github/workflows/component-release.yml` gate.
+
+### Changed
+
+- Re-pin `/metrics/find` and `/metrics/expand` oracle parity provenance to the
+  canonical graphite-api v1.1.3 tag (`00a0e5b`, BRO-236), replacing the stale
+  master (`0886b7a`) fixture. Regenerated the 62-case fixture against v1.1.3 and
+  aligned discovery behavior with 1.1.3: `position` is ignored for its formats,
+  empty path components match nothing, `**` is a single-component fnmatch
+  wildcard rather than cross-segment recursion, and brace expansion is 1.1.3's
+  single-pass `{a,b}` form. Additive extensions (`json`, `nodelist`, `msgpack`)
+  remain supported and are tested separately from the 1.1.3 oracle fixture.
+  Lean refinement proofs remain pending.
+- Align the render grid with pinned Graphite-web 1.1.10 and graphite-api 1.1.3
+  (BRO-49, contract v0.3.0): every existing series starts at the first
+  step-aligned slot strictly after `from` with leading `null`s; an existing
+  series over an empty-data window returns the aligned null grid instead of
+  `[]`; `summarize` buckets span the aligned grid including empty and trailing
+  null buckets; `movingAverage` output uses the aligned grid start; the unified
+  grid removes the graphite-web `local=1`/`noCache=1` padding shim.
+- Mirror Whisper's fetch bounds with `RETENTION_SECONDS` (default `86400`):
+  windows entirely beyond retention return `[]` and boundary-crossing windows
+  are clipped before grid alignment.
+
+
 ### Fixed
 
 - Broad-wildcard `/render` queries no longer fan out into one ClickHouse HTTP
@@ -53,75 +126,3 @@ section before tagging.
   mock-fault integration coverage (missing/unreadable/auth plus `/render`
   agreement) and an ignored live ClickHouse test wired into CI.
 
-### Changed
-
-- Re-pin `/metrics/find` and `/metrics/expand` oracle parity provenance to the
-  canonical graphite-api v1.1.3 tag (`00a0e5b`, BRO-236), replacing the stale
-  master (`0886b7a`) fixture. Regenerated the 62-case fixture against v1.1.3 and
-  aligned discovery behavior with 1.1.3: `position` is ignored for its formats,
-  empty path components match nothing, `**` is a single-component fnmatch
-  wildcard rather than cross-segment recursion, and brace expansion is 1.1.3's
-  single-pass `{a,b}` form. Additive extensions (`json`, `nodelist`, `msgpack`)
-  remain supported and are tested separately from the 1.1.3 oracle fixture.
-  Lean refinement proofs remain pending.
-- Align the render grid with pinned Graphite-web 1.1.10 and graphite-api 1.1.3
-  (BRO-49, contract v0.3.0): every existing series starts at the first
-  step-aligned slot strictly after `from` with leading `null`s; an existing
-  series over an empty-data window returns the aligned null grid instead of
-  `[]`; `summarize` buckets span the aligned grid including empty and trailing
-  null buckets; `movingAverage` output uses the aligned grid start; the unified
-  grid removes the graphite-web `local=1`/`noCache=1` padding shim.
-- Mirror Whisper's fetch bounds with `RETENTION_SECONDS` (default `86400`):
-  windows entirely beyond retention return `[]` and boundary-crossing windows
-  are clipped before grid alignment.
-
-### Added
-
-- Oracle-parity `/metrics/find` and `/metrics/expand` discovery for the
-  graphite-api v1.1.3 (`00a0e5b`) subset: `treejson` default, `completer`,
-  validation error shapes, JSONP, Python per-segment `fnmatch`/single-pass brace
-  matching, canonical tagged leaf matching, `leavesOnly`/`groupByExpr`/
-  multi-query expansion, plus additive `json`, `nodelist`, and msgpack
-  `RemoteFinder` extensions. Adds the pinned-oracle parity fixture
-  (`fixtures/oracle/metrics-find-expand.json`), its generator
-  (`scripts/generate_find_expand_parity.py`), and
-  `crates/api/tests/find_expand_oracle_parity.rs`.
-- Graphite-web tag autocomplete endpoints `GET`/`POST /tags/autoComplete/tags`
-  and `/tags/autoComplete/values` over the canonical ClickHouse tag data
-  (BRO-126): `tagPrefix`/`valuePrefix`, `limit`, repeated `expr`/`expr[]`
-  predicates (`=`, `!=`, `=~`, `!=~`), sorted JSON string lists, and the exact
-  Grafana Graphite datasource tag-fetch request now returns HTTP 200 instead of
-  404. Includes a graphite-web 1.1.10 oracle parity fixture/regression test,
-  integration tests, and live verification.
-- Query/render benchmark harness (`bench/loadtest.py`, `bench/bench.py`) against
-  the pinned graphite-web 1.1.10 + Whisper oracle: sequential p50/p95/p99
-  latency, closed-loop throughput per function, CPU per request, peak RSS, and
-  ClickHouse query latency from `system.query_log` (Prometheus histogram
-  fallback), with response parity verification and Markdown/JSON reports.
-- Soak harness (`bench/soak.py`) covering sustained mixed render load,
-  retention/window probes (active window, `from` exclusive/`until` inclusive,
-  stale point outside active window, future clipping, range cap), and restart
-  with data/responses unchanged across stop and start.
-- Performance budgets and regression gates (`bench/budgets.json`, committed
-  baseline, `bench/README.md`) wired into a `performance-gate` PR job in
-  `.github/workflows/ci.yml` and a weekly/manual full benchmark + soak workflow
-  in `.github/workflows/bench.yml`.
-
-## [0.1.0] - 2026-12-17
-
-### Added
-
-- Rust `graphite-api` query/render slice over ClickHouse: `/render`,
-  `/metrics/find`, `/metrics/expand`, `/metrics/index.json`, `/version`,
-  `/healthz`, `/readyz`, and graphite-web remote-storage compatibility.
-- Starter contract functions, tags/`seriesByTag`, Graphite-web grid semantics,
-  JSON/msgpack/CSV formats, query bounds and parameterized ClickHouse queries.
-- Shared Prometheus metric contract (`brownfield_graphite_api_*`) on the
-  dedicated `PROMETHEUS_ADDR` listener, live verification and stack-suite
-  scripts, and golden-signal conformance evidence (13/13 standalone,
-  combined 16/16 in local stack evidence).
-- Lean 4 model proofs (`proofs/lean`) for grid, starter functions, `summarize`,
-  and tag normalization; implementation refinement remains unproven.
-- Release gate integration: tag workflow
-  `.github/workflows/release.yml` calls the shared
-  `graphite-rs-stack/.github/workflows/component-release.yml` gate.

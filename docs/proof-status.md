@@ -1,7 +1,7 @@
 # Proof status by contract clause (graphite-api-rs)
 
 One row per normative clause of the approved stack
-[drop-in contract v0.3.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md),
+[drop-in contract v0.1.0](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/contract/drop-in.md),
 with clauses owned by another component marked **Out of scope** and linked to
 the contract ownership rules. Status vocabulary is the shared README Proof Wall
 vocabulary (**Proven drop-in / Tested (proof pending) / Partial / Gap / Out of scope**).
@@ -21,7 +21,7 @@ This table is checked by `scripts/proof_freshness.py` in graphite-rs-stack CI
 and in this repository's PR workflow. Update it in the same change as any
 contract clause or behavioural evidence change. The `/tags/autoComplete/tags`
 and `/tags/autoComplete/values` Graphite-web tag autocomplete endpoints are
-outside contract v0.3.0 and are tracked as **Tested (proof pending)** in the
+outside contract v0.1.0 and are tracked as **Tested (proof pending)** in the
 README compatibility matrix.
 
 | Clause | Requirement | Proof obligation | Lean model | Refinement | Evidence | Status |
