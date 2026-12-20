@@ -25,6 +25,12 @@ const CATALOG_CACHE_TTL: Duration = Duration::from_secs(2);
 /// only large load-test catalogs pay the 2 s freshness window.
 const CATALOG_CACHE_MIN_ENTRIES: usize = 10_000;
 
+/// Maximum exact metric-name parameters per point query. ClickHouse's default
+/// `http_max_fields` is 1000 and the HTTP URI has a 1 MiB limit; broad
+/// wildcard queries use a SQL regex prefilter instead of fanning out, and
+/// exact-name fallbacks are chunked under this bound.
+const MAX_EXACT_METRIC_PARAMS: usize = 400;
+
 struct CachedCatalog {
     catalog: Arc<MetricCatalog>,
     fetched_at: Instant,
@@ -53,6 +59,21 @@ pub trait MetricSource: Send + Sync {
 
     fn fetch_points(&self, names: &[String], start: i64, end: i64)
     -> Result<Vec<PointRow>, String>;
+
+    /// Fetch points for canonical entries resolved from a Graphite glob
+    /// `pattern`; `names` are their raw stored metric names. The default
+    /// delegates to exact-name fetches; `ClickHouseSource` pushes a regex
+    /// prefilter down to SQL so a broad wildcard does not fan out into one
+    /// query parameter per matched series.
+    fn fetch_points_for_pattern(
+        &self,
+        _pattern: &str,
+        names: &[String],
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<PointRow>, String> {
+        self.fetch_points(names, start, end)
+    }
 
     /// Readiness probe used by `/readyz`. The default checks metadata access;
     /// `ClickHouseSource` overrides this with connectivity (`SELECT 1`) plus a
@@ -189,9 +210,13 @@ impl MetricSource for ClickHouseSource {
         {
             return Ok(Arc::clone(&cached.catalog));
         }
+        let metadata_started = Instant::now();
         let metadata = self.query_metric_meta()?;
+        crate::trace_timing("catalog_metadata_query", metadata_started.elapsed());
         let cacheable = metadata.len() >= self.catalog_cache_min_entries;
+        let build_started = Instant::now();
         let catalog = Arc::new(MetricCatalog::from_metadata(&metadata));
+        crate::trace_timing("catalog_build", build_started.elapsed());
         if cacheable && let Ok(mut guard) = self.catalog_cache.lock() {
             *guard = Some(CachedCatalog {
                 catalog: Arc::clone(&catalog),
@@ -217,18 +242,67 @@ impl MetricSource for ClickHouseSource {
         let mut unique_names: Vec<String> = names.to_vec();
         unique_names.sort();
         unique_names.dedup();
+        let mut rows = Vec::new();
+        for chunk in unique_names.chunks(MAX_EXACT_METRIC_PARAMS) {
+            rows.extend(self.fetch_points_exact(chunk, start, end)?);
+        }
+        Ok(rows)
+    }
 
-        let mut parameters = Vec::with_capacity(unique_names.len());
-        let mut placeholders = Vec::with_capacity(unique_names.len());
-        for (index, name) in unique_names.iter().enumerate() {
+    fn fetch_points_for_pattern(
+        &self,
+        pattern: &str,
+        names: &[String],
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<PointRow>, String> {
+        if names.is_empty() || end <= start {
+            return Ok(Vec::new());
+        }
+        if !crate::series::has_wildcard(pattern) {
+            return self.fetch_points(names, start, end);
+        }
+        let Some(regex_pattern) = crate::series::glob_regex_superset(pattern) else {
+            return self.fetch_points(names, start, end);
+        };
+        let Ok(compiled) = regex::Regex::new(&regex_pattern) else {
+            return self.fetch_points(names, start, end);
+        };
+        let mut covered = 0usize;
+        let mut fallback = Vec::new();
+        for name in names {
+            if compiled.is_match(name) {
+                covered += 1;
+            } else {
+                fallback.push(name.clone());
+            }
+        }
+        if covered == 0 {
+            return self.fetch_points(names, start, end);
+        }
+        if fallback.len() < MAX_EXACT_METRIC_PARAMS {
+            return self.fetch_points_regex(&regex_pattern, &fallback, start, end);
+        }
+        let mut rows = self.fetch_points_regex(&regex_pattern, &[], start, end)?;
+        rows.extend(self.fetch_points(&fallback, start, end)?);
+        Ok(rows)
+    }
+}
+
+impl ClickHouseSource {
+    fn fetch_points_exact(
+        &self,
+        names: &[String],
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<PointRow>, String> {
+        let mut parameters = Vec::with_capacity(names.len());
+        let mut placeholders = Vec::with_capacity(names.len());
+        for (index, name) in names.iter().enumerate() {
             let key = format!("m{index}");
             placeholders.push(format!("{{{key}:String}}"));
             parameters.push((key, name.clone()));
         }
-        let param_refs: Vec<(&str, String)> = parameters
-            .iter()
-            .map(|(key, value)| (key.as_str(), value.clone()))
-            .collect();
         let sql = format!(
             "SELECT metric, toUnixTimestamp(timestamp), value FROM {} FINAL \
              WHERE timestamp >= toDateTime({start}) AND timestamp < toDateTime({end}) \
@@ -236,8 +310,51 @@ impl MetricSource for ClickHouseSource {
             self.config.table_ref(),
             placeholders.join(", ")
         );
+        self.run_points_query(&sql, &parameters)
+    }
+
+    fn fetch_points_regex(
+        &self,
+        regex_pattern: &str,
+        exact_names: &[String],
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<PointRow>, String> {
+        let mut parameters = vec![("f0".to_string(), regex_pattern.to_string())];
+        let metric_filter = if exact_names.is_empty() {
+            "match(metric, {f0:String})".to_string()
+        } else {
+            let mut placeholders = Vec::with_capacity(exact_names.len());
+            for (index, name) in exact_names.iter().enumerate() {
+                let key = format!("m{index}");
+                placeholders.push(format!("{{{key}:String}}"));
+                parameters.push((key, name.clone()));
+            }
+            format!(
+                "(match(metric, {{f0:String}}) OR metric IN ({}))",
+                placeholders.join(", ")
+            )
+        };
+        let sql = format!(
+            "SELECT metric, toUnixTimestamp(timestamp), value FROM {} FINAL \
+             WHERE timestamp >= toDateTime({start}) AND timestamp < toDateTime({end}) \
+             AND {metric_filter} ORDER BY metric, timestamp FORMAT TabSeparatedRaw",
+            self.config.table_ref()
+        );
+        self.run_points_query(&sql, &parameters)
+    }
+
+    fn run_points_query(
+        &self,
+        sql: &str,
+        parameters: &[(String, String)],
+    ) -> Result<Vec<PointRow>, String> {
+        let param_refs: Vec<(&str, String)> = parameters
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.clone()))
+            .collect();
         let started = Instant::now();
-        let result = self.execute(&sql, &param_refs);
+        let result = self.execute(sql, &param_refs);
         let elapsed = started.elapsed().as_secs_f64();
         match result {
             Ok(body) => match parse_points(&body) {
@@ -517,5 +634,85 @@ mod tests {
             "point values must still collapse duplicates with FINAL: {}",
             points[0]
         );
+    }
+
+    #[test]
+    fn exact_point_fetches_chunk_large_name_lists_under_form_limit() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_metadata_server("dup.metric\t100\t200\n", hits, Arc::clone(&captured));
+        let mut config = test_config("graphite", "metrics");
+        config.clickhouse_url = url;
+        let source = ClickHouseSource::new(config, Arc::new(ApiMetrics::new()));
+        let names: Vec<String> = (0..1000)
+            .map(|index| format!("mayeloco.metric.{index:04}"))
+            .collect();
+        source.fetch_points(&names, 0, 300).expect("chunked fetch");
+        let queries = captured.lock().unwrap();
+        assert_eq!(queries.len(), 3);
+        for query in queries.iter() {
+            assert!(query.contains("metric IN ("), "{query}");
+            assert!(!query.contains("mayeloco.metric"), "name leaked: {query}");
+            let placeholders = query.matches("{m").count();
+            assert!(
+                placeholders <= MAX_EXACT_METRIC_PARAMS,
+                "chunk too large: {placeholders}"
+            );
+        }
+    }
+
+    #[test]
+    fn broad_pattern_fetch_pushes_one_regex_filter_instead_of_name_fanout() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_metadata_server("dup.metric\t100\t200\n", hits, Arc::clone(&captured));
+        let mut config = test_config("graphite", "metrics");
+        config.clickhouse_url = url;
+        let source = ClickHouseSource::new(config, Arc::new(ApiMetrics::new()));
+        let names: Vec<String> = (0..2000)
+            .map(|agent| format!("mayeloco.agent.a{agent:04}.metrics.1"))
+            .collect();
+        source
+            .fetch_points_for_pattern("mayeloco.agent.*.metrics.1*", &names, 0, 300)
+            .expect("pattern fetch");
+        let queries = captured.lock().unwrap();
+        assert_eq!(queries.len(), 1);
+        assert!(
+            queries[0].contains("match(metric, {f0:String})"),
+            "{}",
+            queries[0]
+        );
+        assert!(!queries[0].contains("metric IN ("), "{}", queries[0]);
+        assert!(!queries[0].contains("mayeloco"), "{}", queries[0]);
+    }
+
+    #[test]
+    fn pattern_fetch_combines_regex_and_exact_fallback_for_unmatched_raw_names() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_metadata_server("dup.metric\t100\t200\n", hits, Arc::clone(&captured));
+        let mut config = test_config("graphite", "metrics");
+        config.clickhouse_url = url;
+        let source = ClickHouseSource::new(config, Arc::new(ApiMetrics::new()));
+        let names = vec![
+            "mayeloco.agent.a0000.metrics.1".to_string(),
+            "raw;unsorted;tags".to_string(),
+        ];
+        source
+            .fetch_points_for_pattern("mayeloco.agent.*.metrics.1*", &names, 0, 300)
+            .expect("pattern fetch");
+        let queries = captured.lock().unwrap();
+        assert_eq!(queries.len(), 1);
+        assert!(
+            queries[0].contains("match(metric, {f0:String})"),
+            "{}",
+            queries[0]
+        );
+        assert!(
+            queries[0].contains("metric IN ({m0:String})"),
+            "{}",
+            queries[0]
+        );
+        assert!(!queries[0].contains("raw;unsorted"), "{}", queries[0]);
     }
 }

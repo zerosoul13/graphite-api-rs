@@ -24,8 +24,9 @@ use crate::series::{
     CatalogEntry, MetricCatalog, Series, Window, consolidate_into_grid, grid_from_points,
     parse_duration, unique_path_expressions,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
@@ -70,7 +71,9 @@ impl<'a> Evaluator<'a> {
 
     fn catalog(&mut self) -> Result<&Arc<MetricCatalog>, String> {
         if self.catalog.is_none() {
+            let started = Instant::now();
             self.catalog = Some(self.source.metric_catalog()?);
+            crate::trace_timing("catalog_load", started.elapsed());
         }
         Ok(self.catalog.as_ref().expect("catalog loaded"))
     }
@@ -281,26 +284,32 @@ struct EvalContext<'a> {
 
 impl EvalContext<'_> {
     fn fetch_series(&self, pattern: &str) -> Result<Vec<Series>, String> {
+        let started = Instant::now();
         let entries = self.catalog.matching(pattern);
+        crate::trace_timing("glob_match", started.elapsed());
         if entries.is_empty() {
             return Ok(Vec::new());
         }
-        self.load_series(&entries, pattern)
+        self.load_series(&entries, pattern, Some(pattern))
     }
 
     fn load_series(
         &self,
         entries: &[&CatalogEntry],
         path_expr: &str,
+        pattern: Option<&str>,
     ) -> Result<Vec<Series>, String> {
-        let mut raw_names: Vec<String> = Vec::new();
+        let started = Instant::now();
+        let mut seen: HashSet<&str> = HashSet::with_capacity(entries.len());
+        let mut raw_names: Vec<String> = Vec::with_capacity(entries.len());
         for entry in entries {
             for raw in &entry.raw_names {
-                if !raw_names.contains(raw) {
+                if seen.insert(raw.as_str()) {
                     raw_names.push(raw.clone());
                 }
             }
         }
+        crate::trace_timing("series_expand", started.elapsed());
         if raw_names.is_empty() {
             return Ok(Vec::new());
         }
@@ -308,10 +317,19 @@ impl EvalContext<'_> {
         // window is `from < timestamp <= until`.
         let fetch_start = self.from.saturating_add(1);
         let fetch_end = self.until.saturating_add(1);
-        let rows = self
-            .source
-            .fetch_points(&raw_names, fetch_start, fetch_end)?;
+        let fetch_started = Instant::now();
+        let rows = match pattern {
+            Some(pattern) => {
+                self.source
+                    .fetch_points_for_pattern(pattern, &raw_names, fetch_start, fetch_end)?
+            }
+            None => self
+                .source
+                .fetch_points(&raw_names, fetch_start, fetch_end)?,
+        };
+        crate::trace_timing("clickhouse_read", fetch_started.elapsed());
 
+        let assemble_started = Instant::now();
         let mut grouped: BTreeMap<String, Vec<(i64, f64)>> = BTreeMap::new();
         for row in rows {
             let Some(normalized) = crate::series::normalize_metric_name(&row.metric) else {
@@ -347,6 +365,7 @@ impl EvalContext<'_> {
                 entry.normalized.output_tags(),
             ));
         }
+        crate::trace_timing("assemble", assemble_started.elapsed());
         Ok(result)
     }
 
@@ -1037,7 +1056,8 @@ impl EvalContext<'_> {
             "seriesByTag({})",
             args.iter().map(expr_preview).collect::<Vec<_>>().join(",")
         );
-        self.load_series(&entries, &path_expr).map(Value::Series)
+        self.load_series(&entries, &path_expr, None)
+            .map(Value::Series)
     }
 
     fn eval_series_arg(

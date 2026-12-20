@@ -119,9 +119,14 @@ unique, lexicographically sorted, and limited (default 100).
 
 ### ClickHouse query safety and bounds
 
-- Metric names are never interpolated into SQL: points are fetched with
-  `metric IN ({m0:String}, ...)` and values travel as ClickHouse HTTP
-  `param_mN` query parameters.
+- Metric names and glob patterns are never interpolated into SQL. Exact-name
+  reads use chunked `metric IN ({m0:String}, ...)` with values in ClickHouse
+  HTTP `param_mN` parameters (at most 400 names per query). Wildcard `/render`
+  patterns are translated to a superset RE2 regex passed as `param_f0` and
+  applied with `match(metric, {f0:String})`; Rust re-checks (or falls back to
+  chunked exact names for reordered tagged raw names), so semantics and results
+  stay identical while a broad wildcard does not fan out into one HTTP
+  parameter per matched series (BRO-212).
 - Database and table names are validated as simple SQL identifiers before use
   as backtick-quoted identifiers.
 - Point-value reads use `FINAL` for `ReplacingMergeTree` duplicate collapse.
@@ -140,7 +145,11 @@ unique, lexicographically sorted, and limited (default 100).
 - Requests are bounded by `MAX_RANGE_SECONDS` (default 31 days) and a
   100,000 grid-point cap; non-finite values are rejected.
 - Integration tests assert the generated SQL contains placeholders, contains
-  no literal metric name, and carries the metric name in `param_mN`.
+  no literal metric name, carries wildcard regexes in `param_f0`, and keeps
+  exact-name parameters in `param_mN`.
+- Set `GRAPHITE_API_TRACE_TIMINGS=1` to log per-stage `/render` timings to
+  stderr (`catalog_metadata_query`, `catalog_build`, `glob_match`,
+  `series_expand`, `clickhouse_read`, `assemble`, `encode`). Off by default.
 
 ## Prometheus instrumentation
 

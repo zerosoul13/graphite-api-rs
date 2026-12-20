@@ -884,6 +884,7 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
         state.config.profile,
     );
     let mut all_series = Vec::new();
+    let evaluate_started = Instant::now();
     for target in targets {
         match evaluator.evaluate(target, window) {
             Ok(series) => all_series.extend(series),
@@ -897,7 +898,9 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
             }
         }
     }
-    match format.as_str() {
+    crate::trace_timing("evaluate", evaluate_started.elapsed());
+    let encode_started = Instant::now();
+    let reply = match format.as_str() {
         "msgpack" => {
             let payload: Vec<MsgpackSeries<'_>> = all_series
                 .iter()
@@ -935,7 +938,9 @@ fn handle_render(params: &QueryParams, state: &AppState) -> Reply {
                 .collect();
             encode_json(200, &payload)
         }
-    }
+    };
+    crate::trace_timing("encode", encode_started.elapsed());
+    reply
 }
 
 fn encode_json<T: Serialize>(status: u16, value: &T) -> Reply {
