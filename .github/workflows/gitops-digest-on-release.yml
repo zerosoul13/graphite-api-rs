@@ -1,0 +1,21 @@
+name: gitops digest on release
+
+on:
+  workflow_run:
+    workflows: ["release"]
+    types: [completed]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  propagate:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    uses: zerosoul13/graphite-rs-stack/.github/workflows/propagate-component-digest.yml@d7b6ae52ae9024097d83801311e5a6e33095f404
+    with:
+      component: graphite-api-rs
+      service: graphite-api
+      image: ghcr.io/zerosoul13/graphite-api-rs
+    secrets:
+      GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}

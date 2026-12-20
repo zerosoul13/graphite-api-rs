@@ -1,0 +1,20 @@
+name: publish image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    uses: zerosoul13/graphite-rs-stack/.github/workflows/publish-component-image.yml@d7b6ae52ae9024097d83801311e5a6e33095f404
+    with:
+      component: graphite-api-rs
+      service: graphite-api
+      image: ghcr.io/zerosoul13/graphite-api-rs
+    secrets:
+      GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}
