@@ -1007,16 +1007,16 @@ struct RawMatch {
 fn find_component_matches(pattern: &str, text: &str) -> bool {
     let open = pattern.find('{');
     let close = pattern.find('}');
-    if let (Some(open), Some(close)) = (open, close) {
-        if close > open {
-            let prefix = &pattern[..open];
-            let suffix = &pattern[close + 1..];
-            let body = &pattern[open + 1..close];
-            return body.split(',').any(|variation| {
-                let variant = format!("{prefix}{variation}{suffix}");
-                fnmatch_segment(&variant, text)
-            });
-        }
+    if let (Some(open), Some(close)) = (open, close)
+        && close > open
+    {
+        let prefix = &pattern[..open];
+        let suffix = &pattern[close + 1..];
+        let body = &pattern[open + 1..close];
+        return body.split(',').any(|variation| {
+            let variant = format!("{prefix}{variation}{suffix}");
+            fnmatch_segment(&variant, text)
+        });
     }
     fnmatch_segment(pattern, text)
 }
