@@ -61,6 +61,18 @@ fn fixture_points() -> Vec<StoredPoint> {
 
 type QueryLog = Arc<Mutex<Vec<(String, String)>>>;
 
+fn point_query_selects(parsed: &[(String, String)], metric: &str) -> bool {
+    let regex_match = parsed
+        .iter()
+        .find(|(key, _)| key == "param_f0")
+        .and_then(|(_, value)| regex::Regex::new(value).ok())
+        .is_some_and(|regex| regex.is_match(metric));
+    regex_match
+        || parsed
+            .iter()
+            .any(|(key, value)| key.starts_with("param_m") && value == metric)
+}
+
 fn spawn_mock_clickhouse() -> (String, QueryLog) {
     let server = Server::http("127.0.0.1:0").expect("bind mock ClickHouse");
     let addr = server.server_addr().to_ip().expect("socket address");
@@ -106,14 +118,9 @@ fn spawn_mock_clickhouse() -> (String, QueryLog) {
                 )
                 .map(|(key, value)| (key.into_owned(), value.into_owned()))
                 .collect();
-                let names: Vec<&str> = parsed
-                    .iter()
-                    .filter(|(key, _)| key.starts_with("param_m"))
-                    .map(|(_, value)| value.as_str())
-                    .collect();
                 let mut out = String::new();
                 for point in &points {
-                    if names.contains(&point.metric.as_str())
+                    if point_query_selects(&parsed, &point.metric)
                         && point.timestamp >= start
                         && point.timestamp < end
                     {
@@ -200,15 +207,10 @@ fn spawn_fault_injectable_clickhouse() -> (String, QueryLog, FaultState) {
                     )
                     .map(|(key, value)| (key.into_owned(), value.into_owned()))
                     .collect();
-                    let names: Vec<&str> = parsed
-                        .iter()
-                        .filter(|(key, _)| key.starts_with("param_m"))
-                        .map(|(_, value)| value.as_str())
-                        .collect();
                     let mut out = String::new();
                     for (offset, value) in [(0, 20.0), (60, 24.0), (120, 28.0)] {
                         let timestamp = BASE + offset;
-                        if names.contains(&"golden.gauge.cpu")
+                        if point_query_selects(&parsed, "golden.gauge.cpu")
                             && timestamp >= start
                             && timestamp < end
                         {
@@ -388,16 +390,20 @@ fn mock_clickhouse_round_trip_and_parameter_safety() {
     assert_eq!(queries.len(), 1, "expected one points query");
     let (query_url, sql) = queries[0];
     assert!(
-        sql.contains("{m0:String}"),
-        "SQL must use placeholders: {sql}"
+        sql.contains("match(metric, {f0:String})"),
+        "wildcard query must push a regex placeholder into SQL: {sql}"
     );
     assert!(
         sql.contains("FINAL"),
         "SQL must deduplicate with FINAL: {sql}"
     );
     assert!(
-        !sql.contains("golden.gauge.cpu"),
+        !sql.contains("golden.gauge.cpu") && !sql.contains("golden.gauge.memory"),
         "metric name leaked into SQL: {sql}"
+    );
+    assert!(
+        !sql.contains("metric IN ("),
+        "wildcard query must not fan out into per-metric IN parameters: {sql}"
     );
     let metadata_queries: Vec<&(String, String)> = logged
         .iter()
@@ -414,10 +420,166 @@ fn mock_clickhouse_round_trip_and_parameter_safety() {
         );
     }
     assert!(
-        query_url.contains("param_m0=golden.gauge.cpu"),
-        "metric name missing from query params: {query_url}"
+        query_url.contains("param_f0="),
+        "wildcard regex missing from query params: {query_url}"
     );
-    assert!(query_url.contains("param_m1=golden.gauge.memory"));
+    assert!(
+        !query_url.contains("param_m"),
+        "wildcard query must not send one param per metric: {query_url}"
+    );
+}
+
+#[test]
+fn tagged_render_falls_back_for_reordered_raw_names() {
+    let (url, log) = spawn_mock_clickhouse();
+    let state = build_state(&url);
+    let params = QueryParams::parse(&format!(
+        "target=gold.tagged.cpu;host=web1*&from={}&until={}&format=json&now={}",
+        BASE - 180,
+        BASE - 60,
+        NOW
+    ));
+    let reply = dispatch("/render", &params, &state);
+    assert_eq!(
+        reply.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&reply.body).expect("json");
+    let series = payload.as_array().expect("series array");
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0]["target"], "gold.tagged.cpu;host=web1;region=us");
+    let values: Vec<Option<f64>> = series[0]["datapoints"]
+        .as_array()
+        .expect("datapoints")
+        .iter()
+        .map(|point| point[0].as_f64())
+        .collect();
+    assert_eq!(values, vec![Some(10.0), Some(12.0)]);
+
+    let logged = log.lock().unwrap();
+    let point_queries: Vec<&(String, String)> = logged
+        .iter()
+        .filter(|(_, body)| !body.contains("GROUP BY metric") && !body.contains("SELECT 1"))
+        .collect();
+    assert_eq!(point_queries.len(), 1);
+    let (query_url, sql) = point_queries[0];
+    assert!(query_url.contains("param_m0="), "{query_url}");
+    assert!(sql.contains("metric IN ({m0:String})"), "{sql}");
+}
+
+#[test]
+fn broad_wildcard_query_resolves_at_scale_without_per_metric_params() {
+    let server = Server::http("127.0.0.1:0").expect("bind scale mock ClickHouse");
+    let addr = server.server_addr().to_ip().expect("socket address");
+    let log: QueryLog = Arc::new(Mutex::new(Vec::new()));
+    let log_clone = Arc::clone(&log);
+    thread::spawn(move || {
+        const AGENTS: usize = 64;
+        const METRICS_PER_AGENT: usize = 200;
+        let points: Vec<(String, f64)> = (0..AGENTS)
+            .flat_map(|agent| {
+                (0..METRICS_PER_AGENT).map(move |metric| {
+                    (
+                        format!("mayeloco.agent.a{agent:04}.metrics.{metric}"),
+                        (agent * METRICS_PER_AGENT + metric) as f64,
+                    )
+                })
+            })
+            .collect();
+        for mut request in server.incoming_requests() {
+            let url = request.url().to_string();
+            let mut body = String::new();
+            let _ = request.as_reader().read_to_string(&mut body);
+            log_clone.lock().unwrap().push((url.clone(), body.clone()));
+            let (status, response_body) = if body.contains("SELECT 1") {
+                (200, "1\n".to_string())
+            } else if body.contains("GROUP BY metric") {
+                let mut out = String::new();
+                for (metric, _) in &points {
+                    out.push_str(&format!("{metric}\t{BASE}\t{BASE}\n"));
+                }
+                (200, out)
+            } else {
+                let parsed: Vec<(String, String)> = form_urlencoded::parse(
+                    url.split_once('?')
+                        .map(|(_, query)| query)
+                        .unwrap_or("")
+                        .as_bytes(),
+                )
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+                let exact_param_count = parsed
+                    .iter()
+                    .filter(|(key, _)| key.starts_with("param_m"))
+                    .count();
+                if exact_param_count > 1000 {
+                    (
+                        500,
+                        "Code: 1000. HTML Form Exception: Too many form fields".to_string(),
+                    )
+                } else if url.len() > 1_048_576 {
+                    (400, "HTTP request URI invalid or too long".to_string())
+                } else {
+                    let times = parse_to_date_times(&body);
+                    let start = times.first().copied().unwrap_or(i64::MIN);
+                    let end = times.get(1).copied().unwrap_or(i64::MAX);
+                    let mut out = String::new();
+                    for (metric, value) in &points {
+                        if point_query_selects(&parsed, metric) && BASE >= start && BASE < end {
+                            out.push_str(&format!("{metric}\t{BASE}\t{value}\n"));
+                        }
+                    }
+                    (200, out)
+                }
+            };
+            let header = Header::from_bytes("Content-Type", "text/plain; charset=utf-8").unwrap();
+            let response = Response::from_string(response_body)
+                .with_status_code(status)
+                .with_header(header);
+            let _ = request.respond(response);
+        }
+    });
+    let state = build_state(&format!("http://{addr}"));
+    let params = QueryParams::parse(&format!(
+        "target=mayeloco.agent.*.metrics.1*&from={}&until={}&format=json&now={}",
+        BASE - 60,
+        BASE,
+        NOW
+    ));
+    let reply = dispatch("/render", &params, &state);
+    assert_eq!(
+        reply.status,
+        200,
+        "body: {}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&reply.body).expect("json");
+    let series = payload.as_array().expect("series array");
+    assert_eq!(series.len(), 64 * 111);
+    let sample = series
+        .iter()
+        .find(|item| item["target"] == "mayeloco.agent.a0000.metrics.100")
+        .expect("sample broad-wildcard series");
+    assert_eq!(sample["datapoints"][0][0].as_f64(), Some(100.0));
+
+    let logged = log.lock().unwrap();
+    let point_queries: Vec<&(String, String)> = logged
+        .iter()
+        .filter(|(_, body)| !body.contains("GROUP BY metric") && !body.contains("SELECT 1"))
+        .collect();
+    assert_eq!(point_queries.len(), 1, "broad wildcard must be one query");
+    let (query_url, sql) = point_queries[0];
+    assert!(sql.contains("match(metric, {f0:String})"), "{sql}");
+    assert!(
+        !sql.contains("mayeloco.agent"),
+        "pattern leaked into SQL: {sql}"
+    );
+    assert!(
+        !query_url.contains("param_m"),
+        "unexpected per-metric params"
+    );
 }
 
 #[test]

@@ -208,16 +208,17 @@ impl MetricCatalog {
 
     /// Entries whose canonical name matches `pattern` (exact or wildcard).
     pub fn matching(&self, pattern: &str) -> Vec<&CatalogEntry> {
-        let wildcard = has_wildcard(pattern);
+        if !has_wildcard(pattern) {
+            return self
+                .entries
+                .get(pattern)
+                .map(|entry| vec![entry])
+                .unwrap_or_default();
+        }
+        let compiled = CompiledGlob::new(pattern);
         self.entries
             .values()
-            .filter(|entry| {
-                if wildcard {
-                    glob_match(pattern, &entry.canonical)
-                } else {
-                    entry.canonical == pattern
-                }
-            })
+            .filter(|entry| compiled.is_match(&entry.canonical))
             .collect()
     }
 
@@ -593,6 +594,207 @@ fn expand_braces(pattern: &str) -> Vec<String> {
     }
 
     expand(pattern, 0)
+}
+
+enum FastSegment<'a> {
+    Literal(&'a str),
+    Stars(Vec<&'a str>),
+}
+
+/// Allocation-light compiled matcher for the common `*`/literal glob shape.
+/// Complex fnmatch syntax (`?`, `[...]`, `{...}`, `**`, backslash) falls back
+/// to [`glob_match`] so semantics stay identical.
+enum CompiledGlob<'a> {
+    Fast(Vec<FastSegment<'a>>),
+    Slow(&'a str),
+}
+
+impl<'a> CompiledGlob<'a> {
+    fn new(pattern: &'a str) -> Self {
+        if pattern
+            .chars()
+            .any(|c| matches!(c, '?' | '[' | '{' | '}' | '\\'))
+        {
+            return Self::Slow(pattern);
+        }
+        let mut segments = Vec::new();
+        for segment in pattern.split('.') {
+            if segment == "**" {
+                return Self::Slow(pattern);
+            }
+            if segment.contains('*') {
+                segments.push(FastSegment::Stars(segment.split('*').collect()));
+            } else {
+                segments.push(FastSegment::Literal(segment));
+            }
+        }
+        Self::Fast(segments)
+    }
+
+    fn is_match(&self, text: &str) -> bool {
+        match self {
+            Self::Slow(pattern) => glob_match(pattern, text),
+            Self::Fast(segments) => {
+                let mut text_segments = text.split('.');
+                for segment in segments {
+                    let Some(candidate) = text_segments.next() else {
+                        return false;
+                    };
+                    let matched = match segment {
+                        FastSegment::Literal(literal) => *literal == candidate,
+                        FastSegment::Stars(pieces) => match_stars(pieces, candidate),
+                    };
+                    if !matched {
+                        return false;
+                    }
+                }
+                text_segments.next().is_none()
+            }
+        }
+    }
+}
+
+fn match_stars(pieces: &[&str], text: &str) -> bool {
+    let Some((first, rest_pieces)) = pieces.split_first() else {
+        return true;
+    };
+    if !text.starts_with(first) {
+        return false;
+    }
+    let mut rest = &text[first.len()..];
+    let Some((last, middle)) = rest_pieces.split_last() else {
+        return true;
+    };
+    for piece in middle {
+        let Some(position) = rest.find(piece) else {
+            return false;
+        };
+        rest = &rest[position + piece.len()..];
+    }
+    if last.is_empty() {
+        true
+    } else {
+        rest.len() >= last.len() && rest.ends_with(last)
+    }
+}
+
+/// Translate a Graphite glob into a ClickHouse/RE2 regex that is a superset of
+/// [`glob_match`]: every canonical name matching the glob must match the regex,
+/// but the regex may accept additional names (post-filtered by `glob_match` in
+/// Rust). Returns `None` when the pattern is too complex to translate safely.
+pub fn glob_regex_superset(pattern: &str) -> Option<String> {
+    if pattern.len() > 4096 || pattern.matches('{').count() > 8 {
+        return None;
+    }
+    let alternatives = expand_braces(pattern);
+    if alternatives.is_empty() || alternatives.len() > 64 {
+        return None;
+    }
+    let mut regexes = Vec::with_capacity(alternatives.len());
+    for alternative in &alternatives {
+        if alternative.len() > 4096 {
+            return None;
+        }
+        let segments: Vec<&str> = alternative.split('.').collect();
+        let body = translate_segments_regex(&segments);
+        if body.len() > 8192 {
+            return None;
+        }
+        regexes.push(body);
+    }
+    if regexes.len() == 1 {
+        Some(format!("^{}$", regexes[0]))
+    } else {
+        Some(format!("^(?:{})$", regexes.join("|")))
+    }
+}
+
+fn translate_segments_regex(segments: &[&str]) -> String {
+    let Some((segment, rest)) = segments.split_first() else {
+        return String::new();
+    };
+    if *segment == "**" {
+        if rest.is_empty() {
+            return "(?:[^.]+(?:\\.[^.]+)*)?".to_string();
+        }
+        return format!("(?:[^.]+\\.)*(?:{})", translate_segments_regex(rest));
+    }
+    let segment_regex = translate_segment_regex(segment);
+    let Some((next, after_next)) = rest.split_first() else {
+        return segment_regex;
+    };
+    if *next == "**" {
+        if after_next.is_empty() {
+            return format!("{segment_regex}(?:\\.[^.]+)*");
+        }
+        return format!(
+            "{segment_regex}\\.(?:[^.]+\\.)*(?:{})",
+            translate_segments_regex(after_next)
+        );
+    }
+    format!("{segment_regex}\\.{}", translate_segments_regex(rest))
+}
+
+fn translate_segment_regex(segment: &str) -> String {
+    let characters: Vec<char> = segment.chars().collect();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < characters.len() {
+        match characters[index] {
+            '*' => {
+                out.push_str("[^.]*");
+                while index < characters.len() && characters[index] == '*' {
+                    index += 1;
+                }
+            }
+            '?' => {
+                out.push_str("[^.]");
+                index += 1;
+            }
+            '[' => {
+                let mut scan = index + 1;
+                if scan < characters.len() && characters[scan] == '!' {
+                    scan += 1;
+                }
+                if scan < characters.len() && characters[scan] == ']' {
+                    scan += 1;
+                }
+                while scan < characters.len() && characters[scan] != ']' {
+                    scan += 1;
+                }
+                if scan >= characters.len() {
+                    out.push_str("\\[");
+                    index += 1;
+                } else {
+                    out.push_str("[^.]");
+                    index = scan + 1;
+                }
+            }
+            character => {
+                if matches!(
+                    character,
+                    '\\' | '.'
+                        | '+'
+                        | '*'
+                        | '?'
+                        | '('
+                        | ')'
+                        | '|'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | '^'
+                        | '$'
+                ) {
+                    out.push('\\');
+                }
+                out.push(character);
+                index += 1;
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -1139,6 +1341,85 @@ mod tests {
         assert!(!glob_match("golden.*", "other.gauge.cpu"));
         assert!(glob_match("golden.{counter,gauge}.*", "golden.gauge.cpu"));
         assert!(glob_match("golden.**", "golden.gauge.cpu"));
+    }
+
+    #[test]
+    fn compiled_glob_fast_path_matches_reference_matcher() {
+        let patterns = [
+            "mayeloco.agent.*.metrics.1*",
+            "golden.gauge.*",
+            "golden.*.*",
+            "a*b.c*d.e",
+            "*.*.*",
+            "literal.name.here",
+            "foo**bar.baz",
+        ];
+        let texts = [
+            "mayeloco.agent.a0000.metrics.1",
+            "mayeloco.agent.a0000.metrics.100",
+            "mayeloco.agent.a0000.metrics.2",
+            "mayeloco.agent.a0000.metrics.1.extra",
+            "golden.gauge.cpu",
+            "golden.counter.requests",
+            "ab.cd.e",
+            "axxb.cyyd.e",
+            "a.b.c",
+            "literal.name.here",
+            "foo.bar.baz",
+            "fooxxbar.baz",
+            "",
+        ];
+        for pattern in patterns {
+            let compiled = CompiledGlob::new(pattern);
+            for text in texts {
+                assert_eq!(
+                    compiled.is_match(text),
+                    glob_match(pattern, text),
+                    "pattern={pattern} text={text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn glob_regex_superset_covers_every_glob_match() {
+        let patterns = [
+            "mayeloco.agent.*.metrics.1*",
+            "golden.gauge.*",
+            "golden.*.*",
+            "golden.{counter,gauge}.*",
+            "golden.**",
+            "**.cpu",
+            "golden.[a-z]*",
+            "golden.gauge.c?u",
+            "literal.name",
+        ];
+        let texts = [
+            "mayeloco.agent.a0000.metrics.1",
+            "mayeloco.agent.a0000.metrics.199",
+            "mayeloco.agent.a0000.metrics.2",
+            "golden.gauge.cpu",
+            "golden.gauge.memory",
+            "golden.counter.requests",
+            "golden",
+            "golden.gauge.cpu.extra",
+            "golden.gauge.cau",
+            "literal.name",
+        ];
+        for pattern in patterns {
+            let regex = glob_regex_superset(pattern).expect(pattern);
+            let compiled = regex::Regex::new(&regex).expect("valid regex");
+            for text in texts {
+                if glob_match(pattern, text) {
+                    assert!(
+                        compiled.is_match(text),
+                        "pattern={pattern} regex={regex} missed text={text}"
+                    );
+                }
+            }
+        }
+        let target = glob_regex_superset("mayeloco.agent.*.metrics.1*").unwrap();
+        assert_eq!(target, "^mayeloco\\.agent\\.[^.]*\\.metrics\\.1[^.]*$");
     }
 
     #[test]

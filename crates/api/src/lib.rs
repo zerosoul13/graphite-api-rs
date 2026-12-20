@@ -19,3 +19,19 @@ pub mod metrics;
 pub mod query;
 pub mod series;
 pub mod tags;
+
+use std::sync::OnceLock;
+use std::time::Duration;
+
+/// Opt-in per-stage timing log (`GRAPHITE_API_TRACE_TIMINGS=1`). Off by default
+/// so normal request logs stay quiet; used to produce the query-path profile.
+pub(crate) fn trace_timings_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("GRAPHITE_API_TRACE_TIMINGS").is_some())
+}
+
+pub(crate) fn trace_timing(stage: &str, elapsed: Duration) {
+    if trace_timings_enabled() {
+        eprintln!("graphite-api timing: {stage}={:.6}s", elapsed.as_secs_f64());
+    }
+}

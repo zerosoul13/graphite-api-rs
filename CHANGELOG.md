@@ -10,6 +10,22 @@ section before tagging.
 
 ### Fixed
 
+- Broad-wildcard `/render` queries no longer fan out into one ClickHouse HTTP
+  parameter per matched series or spend quadratic time expanding matches
+  (BRO-212). At a local 352,000-series / 1,408,000-row reproduction,
+  `mayeloco.agent.*.metrics.1*` (39,072 matching series) previously failed with
+  `ClickHouse HTTP 400: HTTP request URI invalid or too long` after 2.69 s
+  (glob scan 0.58 s, quadratic raw-name dedup 1.68 s, catalog 0.43 s); it now
+  returns HTTP 200 with all 39,072 series in 0.64-0.69 s cold / 0.20-0.22 s
+  warm. Wildcard point reads translate the Graphite glob to a superset RE2
+  regex sent as `param_f0` and push it into `match(metric, {f0:String})`
+  (reordered tagged raw names fall back to chunked exact `param_mN`); exact
+  reads are chunked at 400 names. `MetricCatalog::matching` uses an
+  allocation-light compiled matcher for `*`/literal patterns and raw-name
+  deduplication uses a set instead of `Vec::contains`. Added a 7,104-series
+  broad-wildcard regression test that enforces ClickHouse's form-field/URI
+  limits, matching unit tests, and opt-in per-stage timing logs
+  (`GRAPHITE_API_TRACE_TIMINGS=1`). No proof or capability claim changed.
 - Catalog-reading endpoints no longer return HTTP 503 when the ClickHouse
   metric catalog response exceeds 10 MiB (BRO-192): `/metrics/find`,
   `/metrics/expand`, `/metrics/index.json`, tag autocomplete, and `/render`
