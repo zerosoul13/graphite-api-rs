@@ -5,7 +5,7 @@
 Rust port of the `graphite-api` query/render surface backed by ClickHouse, for
 the Brownfield Graphite golden-signal slice (BRO-4). The legacy `graphite-api`
 oracle profile is pinned at v`1.1.3` (`00a0e5bae2c03b9b824b6e22341525ef7ee0a91c`)
-by the approved drop-in contract v0.3.0
+by the approved drop-in contract v0.1.0
 (`graphite-rs-stack/docs/contract/drop-in.md`). The implemented query/render/tag
 surface passes every conformance signal applicable to its claimed capabilities. The
 core grid, starter function, legacy `movingAverage`, and tag contract behaviors are

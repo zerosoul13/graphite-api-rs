@@ -18,7 +18,7 @@ decision are in
 and the
 [Lean implementation-refinement plan](https://github.com/zerosoul13/graphite-rs-stack/blob/main/docs/plan/lean-implementation-refinement.md).
 
-This repository's proofs model the clauses of the drop-in contract v0.3.0
+This repository's proofs model the clauses of the drop-in contract v0.1.0
 (`graphite-rs-stack/docs/contract/drop-in.md`, including the BRO-49 aligned
 render-grid, empty-data-window, and summarize-bucket-span revisions) that the
 Graphite API port owns. The stack repository also carries the independent contract model in
