@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   release:
-    # Fixed stack revision shared with the other component callers (BRO-195/BRO-215).
-    uses: zerosoul13/graphite-rs-stack/.github/workflows/component-release.yml@288f5bb121dcafa59b10f9b1547309d2bcfe6be9
+    # Moving release-gate tag advanced only through the governed release path.
+    uses: zerosoul13/graphite-rs-stack/.github/workflows/component-release.yml@release-gate
     with:
       component: graphite-api-rs
       tag: ${{ github.ref_name }}
-      stack-ref: 288f5bb121dcafa59b10f9b1547309d2bcfe6be9
+      stack-ref: release-gate
