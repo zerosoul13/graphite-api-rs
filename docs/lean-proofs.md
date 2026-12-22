@@ -7,10 +7,14 @@ Status on 2026-12-18: `lake build` succeeds for
 `GraphiteApiProofs.Grid`, `GraphiteApiProofs.Functions`, and
 `GraphiteApiProofs.Tags` (11 jobs, no `sorry`).
 
-**Proof level: model only.** These proofs are properties of the Lean model and
-contract examples. **Implementation refinement — that the Rust code refines these
-models — is not proved.** No surface in this repository is **Proven drop-in**;
-tested surfaces are **Tested (proof pending)** or **Partial** (BRO-14, 2026-12-17).
+**Proof level: model-level specification checks only.** The project has 78
+theorems/lemmas with 0 `sorry`: all are properties of the Lean model and
+contract examples (specification checks), not implementation refinement. 28 of
+the 78 declarations use `native_decide` (17 in `Functions.lean`, 11 in
+`Tags.lean`); none binds the Rust code to the Lean model. **Implementation
+refinement — that the Rust code refines these models — is not proved.** No
+surface in this repository is **Proven drop-in**; tested surfaces are
+**Tested (proof pending)** or **Partial** (BRO-14, 2026-12-17).
 Per-clause proof status is in [`docs/proof-status.md`](proof-status.md); the
 stack-wide definition of implementation refinement, model-to-code plan, cost and
 decision are in
@@ -24,9 +28,11 @@ render-grid, empty-data-window, and summarize-bucket-span revisions) that the
 Graphite API port owns. The stack repository also carries the independent contract model in
 `graphite-rs-stack/proofs/lean/` with clause traceability in its `README.md`.
 
-## What is proven
+## What is checked (model-level specification checks)
 
-Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
+Model values use `Rat` (exact) and `Nat`/`Int` timestamps. Every theorem and
+lemma below is a specification check of the Lean model or a contract example;
+none is an implementation-refinement proof.
 
 ### `GraphiteApiProofs/Grid.lean`
 
@@ -80,13 +86,19 @@ Model values use `Rat` (exact) and `Nat`/`Int` timestamps.
 - Concrete contract examples involving `Rat` arithmetic or `String` reduction
   use `native_decide` (Lean's `Lean.ofReduceBool`), which evaluates the
   decidable check in compiled code and adds that constant as an axiom for the
-  theorem. This is standard Lean practice and is noted here for honesty.
+  theorem. Of the 78 declarations, 28 use `native_decide`: 17 in
+  `Functions.lean` and 11 in `Tags.lean` (`Grid.lean` uses none). These are
+  finite-example specification checks, never implementation-refinement
+  theorems, and are noted here for honesty.
 - `Rat` models `f64` arithmetic exactly; floating-point rounding, NaN/+Inf
   handling beyond the implementation's `is_finite` filters, and formatting of
   `f64` in canonical names are not modeled (covered by Rust tests).
 
 ## Unproven surfaces (explicit)
 
+- Implementation refinement: all 78 declarations are model-level
+  specification checks of the Lean model and contract examples; none binds
+  this repository's Rust code to Lean, and no clause has a `refines_*` proof.
 - General `String`-key canonicalization theorem for arbitrary tag lists
   (last-write-wins + sortedness is proven for the contract examples and the
   abstract `Nat` model, and tested on Rust `String` keys; a fully general

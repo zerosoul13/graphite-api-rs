@@ -8,6 +8,14 @@ section before tagging.
 
 ## [Unreleased]
 
+### Changed
+
+- Labeled the Lean proof scope honestly (BRO-220): all 78 theorems/lemmas are
+  model-level specification checks with no implementation refinement; 28 use
+  `native_decide` (17 in `Functions.lean`, 11 in `Tags.lean`). README,
+  `docs/lean-proofs.md`, and `docs/proof-status.md` now say so explicitly; no
+  proof or capability status changed.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
