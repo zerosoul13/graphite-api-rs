@@ -6,6 +6,20 @@ on:
   pull_request:
 
 jobs:
+  # Stack-level PR gate (BRO-233): proves this PR head against the stack's
+  # authoritative golden-signal conformance + Lean proof-freshness before merge.
+  # Required checks: "stack-conformance / stack-conformance" and
+  # "stack-conformance / proof-freshness".
+  stack-conformance:
+    uses: zerosoul13/graphite-rs-stack/.github/workflows/component-conformance.yml@ci/bro-233-component-pr-conformance
+    with:
+      component: graphite-api-rs
+      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      base-ref: ${{ github.event.pull_request.base.ref }}
+      stack-ref: ci/bro-233-component-pr-conformance
+    permissions:
+      contents: read
+
   proof-freshness:
     name: README proof wall matches evidence
     runs-on: ubuntu-latest
