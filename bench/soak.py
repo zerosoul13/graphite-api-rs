@@ -179,6 +179,33 @@ def marker_probe(name: str, payload: list[dict[str, object]] | None, expected: l
     }
 
 
+def _all_null(series_list: list[dict[str, object]] | None) -> bool:
+    if series_list is None:
+        return False
+    if not series_list:
+        return True
+    for series in series_list:
+        if not isinstance(series, dict):
+            return False
+        points = series.get("datapoints", [])
+        if not isinstance(points, list) or not points:
+            return False
+        for point in points:
+            if not isinstance(point, list) or len(point) < 2 or point[0] is not None:
+                return False
+    return True
+
+
+def future_point_clipped_ok(
+    status: int, payload: list[dict[str, object]] | None
+) -> bool:
+    # Contract v0.3.0 (BRO-49): DROP-API-02 renders an existing series over a
+    # window with no stored samples as the aligned all-null grid, while
+    # DROP-TIME-03 keeps the future-dated point hidden. Accept [] or all-null
+    # series, and fail on any non-null value (including the future point 777).
+    return status == 200 and _all_null(payload)
+
+
 def run_retention_probes(
     *,
     base_url: str,
@@ -242,17 +269,6 @@ def run_retention_probes(
     # Contract v0.3.0 (BRO-49): an existing series over a window with no stored
     # samples renders the aligned all-null grid, so absence of the stale value
     # is shown by either [] or an all-null series (never the 25h-old value 42).
-    def _all_null(series_list: list[dict[str, object]] | None) -> bool:
-        if not series_list:
-            return True
-        for series in series_list:
-            points = series.get("datapoints", [])
-            if not isinstance(points, list) or not points:
-                return False
-            if any(point[0] is not None for point in points):
-                return False
-        return True
-
     passed = status == 200 and _all_null(payload)
     probes.append(
         {
@@ -272,14 +288,15 @@ def run_retention_probes(
         H.render_path("bench.soak.future", now - 300, now + 3600),
         timeout,
     )
-    passed = status == 200 and payload == []
+    passed = future_point_clipped_ok(status, payload)
     probes.append(
         {
             "name": "future_point_clipped",
             "passed": passed,
             "status": status,
             "detail": (
-                "future-dated point hidden by render future clipping"
+                "future-dated point hidden by render future clipping; "
+                "response is [] or an all-null series"
                 if passed
                 else f"HTTP {status}, payload={payload}, {detail}"
             ),

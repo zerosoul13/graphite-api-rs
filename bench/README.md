@@ -179,7 +179,9 @@ ClickHouse query errors are checked before/after; RSS is sampled every 5 s.
    - in-window marker series returns both expected points;
    - `from` is exclusive and `until` is inclusive;
    - a seeded 25h-old stale point is absent from the active 6h window;
-   - a seeded future-dated point is clipped (DROP-TIME-03);
+   - a seeded future-dated point is clipped (DROP-TIME-03): the probe accepts
+     `[]` or the contract v0.3.0 aligned all-null grid (DROP-API-02), and
+     rejects any non-null value such as the future point itself;
    - a request exceeding `MAX_RANGE_SECONDS` is rejected with HTTP 400.
    Effective 24h ingest retention (`DROP-STO-02`) is enforced by ingest and
    covered by the go-carbon-rs BRO-19 soak; the API is read-only at query time.
@@ -190,6 +192,9 @@ ClickHouse query errors are checked before/after; RSS is sampled every 5 s.
    (raw, `sumSeries`, `movingAverage`, `seriesByTag`), repeats all probes, and
    runs the post-restart load phase. Final ClickHouse row statistics must be
    unchanged (the API performs no writes).
+
+Probe predicate unit tests (including the negative future-value case):
+`python3 -m unittest discover -s bench -p 'test_*.py'`.
 
 ## Budgets, baseline, and CI
 
