@@ -69,6 +69,8 @@ jobs:
         with:
           toolchain: "1.95.0"
           components: clippy, rustfmt
+      - name: Soak probe unit tests
+        run: python3 -m unittest discover -s bench -p 'test_*.py' -v
       - name: Format check
         run: cargo fmt --all -- --check
       - name: Clippy
